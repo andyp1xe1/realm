@@ -54,8 +54,8 @@ internal object Samples {
             "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
         ).toByteArray()
 
-    /** Bytes under a video's name: the feed shows a video by its name and size. */
-    fun video() = ByteArray(1_400_000) { (it * 7).toByte() }
+    /** Four seconds of a sunset sky, as an MP4. */
+    fun video(): ByteArray = checkNotNull(Samples::class.java.getResourceAsStream("/media/sky.mp4")).use { it.readBytes() }
 }
 
 /** [bytes] as a file picked on this device. */

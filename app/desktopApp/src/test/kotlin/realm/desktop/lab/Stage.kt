@@ -117,6 +117,11 @@ internal class Stage(val world: World, private val pace: Long = FRAME, val densi
 
     fun gone(text: String) = until("the end of “$text”") { nodes().none { text in it.words } }
 
+    /** Waits until nothing in the feed is on its way up. */
+    fun sent() = until("the end of sending") {
+        nodes(merged = false).none { it.config.getOrNull(SemanticsProperties.StateDescription) == "Sending" }
+    }
+
     /** Taps what says exactly [text], or has it for a label, once it can be tapped. */
     fun tap(text: String) {
         settle()

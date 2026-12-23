@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,8 +62,7 @@ fun EmptyRealm(modifier: Modifier = Modifier, still: Boolean = false, onShare: (
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(12.dp))
-        ShareButton(expanded = true, onClick = onShare)
+        if (!still) ShareButton(onClick = onShare, Modifier.padding(top = 12.dp), expanded = true)
     }
 }
 

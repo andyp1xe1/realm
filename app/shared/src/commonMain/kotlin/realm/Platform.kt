@@ -44,7 +44,23 @@ interface Platform : Browser {
     /** Opens a file on this device with the system's default app. */
     suspend fun open(file: LocalFile)
 
+    /** The one player that's heard. */
     val player: Player
+
+    /** Plays a film in the feed without sound, over and over, whatever [player] does. */
+    val preview: Player
+
+    /** Whether films in the feed may play by themselves now, as Compose state: the app is on screen, and data is free. */
+    val autoplays: Boolean
+
+    /** What's inside files, as [lookInside] found it. */
+    val insides: Insides
+
+    /**
+     * Reads what's inside a sound or film: its length and tags, a film's picture, and with [loudness], how loud a sound is,
+     * for which it's read whole. All null when it can't be made out; throws when it can't be reached.
+     */
+    suspend fun lookInside(source: Source, type: FileType, loudness: Boolean): Inside
 
     /** While it's shown, the window it's in covers the whole screen, turned to fit a [wide] picture where the device turns. */
     @Composable

@@ -24,8 +24,8 @@ internal class SilentPlayer : Player {
     override var now by mutableStateOf<Playback?>(null)
         private set
 
-    override fun play(track: Track) {
-        now = Playback(track)
+    override fun play(track: Track, at: Long) {
+        now = Playback(track).apply { position = at }
     }
 
     override fun resume() {
@@ -64,6 +64,11 @@ internal class TestPlatform(override val prefs: Prefs, override val cache: Prefs
     override suspend fun open(url: String, auth: String?, name: String, mime: String?, progress: (Float) -> Unit) {}
     override suspend fun open(file: LocalFile) {}
     override val player: Player = SilentPlayer()
+    override val preview: Player = SilentPlayer()
+    override val autoplays = true
+
+    override val insides by lazy { Insides(this) }
+    override suspend fun lookInside(source: Source, type: FileType, loudness: Boolean) = Inside()
 
     @Composable
     override fun FullScreen(wide: Boolean) = Unit

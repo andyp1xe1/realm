@@ -2,6 +2,7 @@
 package realm
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
@@ -9,7 +10,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.TimeSource
 
@@ -19,10 +20,25 @@ class Take(device: Recording) {
 
     val since = TimeSource.Monotonic.markNow()
 
-    /** Peak level 0..1 since the last call; 0 once it has ended. */
-    fun level(): Float = device?.level() ?: 0f
+    /** How loud it has been so far, 0 to 1, a step every [STEP_MILLIS], as Compose state. */
+    val levels: List<Float> get() = measured
+    private val measured = mutableStateListOf<Float>()
+
+    /** Measures [levels] until it ends. */
+    suspend fun listen() {
+        var smooth = 0f
+        while (true) {
+            smooth = smooth * 0.35f + (device ?: return).level() * 0.65f
+            measured += smooth.coerceIn(0f, 1f)
+            delay(STEP_MILLIS)
+        }
+    }
 
     internal fun end(): Recording? = device.also { device = null }
+
+    private companion object {
+        const val STEP_MILLIS = 60L
+    }
 }
 
 /**
@@ -46,7 +62,7 @@ class Voice(private val platform: Platform, private val scope: CoroutineScope, p
                 take = started
                 watch = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
-                        awaitCancellation()
+                        started.listen()
                     } finally {
                         started.end()?.cancel()
                     }
@@ -59,8 +75,14 @@ class Voice(private val platform: Platform, private val scope: CoroutineScope, p
 
     /** Ends the recording and hands its file to [use]. */
     fun finish(use: (LocalFile) -> Unit) {
+        val ending = take ?: return
+        val millis = ending.since.elapsedNow().inWholeMilliseconds
         val device = end() ?: return
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { device.stop()?.let(use) ?: say("Nothing was recorded") }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val file = device.stop() ?: return@launch say("Nothing was recorded")
+            platform.insides.put(file, Inside(millis, loudness = waveform(ending.levels.toList())))
+            use(file)
+        }
     }
 
     fun cancel() {

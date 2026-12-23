@@ -368,8 +368,8 @@ private val TileSize = 64.dp
 
 private const val DRAFT_KEPT_AFTER = 400L
 
-/** How far past a tile's corner the 48 dp around its remove button reach, so the tile keeps most of its own. */
-private val RemoveReach = 11.dp
+/** How far past a tile's corner the area around its remove button reaches, so the tile keeps most of its own. */
+private val RemoveReach = 8.dp
 
 @Composable
 private fun Tray(model: Model) {
@@ -393,7 +393,7 @@ private fun StagedTile(file: LocalFile, model: Model) {
                     .clickable(onClickLabel = tapLabel(waiting, null)) { model.attachments.activate(waiting) },
             ) { FileBody(waiting, Look(image, small = true)) }
             Box(
-                Modifier.align(Alignment.TopEnd).offset(x = RemoveReach, y = -RemoveReach).size(48.dp).clip(CircleShape)
+                Modifier.align(Alignment.TopEnd).offset(x = RemoveReach, y = -RemoveReach).size(36.dp).clip(CircleShape)
                     .clickable(onClickLabel = "Remove") { model.unstage(file) },
                 contentAlignment = Alignment.Center,
             ) {

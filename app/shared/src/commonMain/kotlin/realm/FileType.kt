@@ -6,7 +6,6 @@ package realm
  */
 enum class FileType(val tap: Tap) {
     Picture(Tap.View),
-    VoiceNote(Tap.Play),
     Sound(Tap.Play),
     Film(Tap.View),
 
@@ -18,12 +17,23 @@ enum class FileType(val tap: Tap) {
 enum class Tap { View, Play, Open }
 
 /** [kind] is the server's: "image", "audio", "video" or "file". */
-fun fileTypeOf(kind: String, name: String, size: Long?): FileType = when (kind) {
+fun fileTypeOf(kind: String, size: Long?): FileType = when (kind) {
     "image" -> if ((size ?: 0) <= Attachments.MAX_PICTURE) FileType.Picture else FileType.Plain
-    "audio" -> if (VOICE.matches(name)) FileType.VoiceNote else FileType.Sound
+    "audio" -> FileType.Sound
     "video" -> FileType.Film
     else -> FileType.Plain
 }
 
-/** What the apps name the voice notes they record. */
-private val VOICE = Regex("""voice[_-]\d{8}[_-]\d{6}\.(m4a|wav)""")
+/** The name someone gave a file, without its extension; null when a device or an app made it up, as in IMG_2041.jpg. */
+fun givenName(name: String): String? {
+    val base = name.substringBeforeLast('.').trim()
+    if (HASH.matches(base)) return null
+    return base.takeIf { b -> WORD.findAll(b.lowercase()).any { it.value !in MADE_UP } }
+}
+
+private val HASH = Regex("[0-9a-fA-F-]{8,}")
+private val WORD = Regex("""\p{L}+""")
+private val MADE_UP = (
+    "img image images photo photos pic picture pxl dsc dscn dcim mvimg vid video movie mov clip aud audio ptt voice sound rec record " +
+        "recording memo note screenshot screen shot capture whatsapp signal telegram wa mp at from new file am pm of"
+    ).split(' ').toSet()

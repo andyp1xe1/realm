@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -14,14 +15,19 @@ import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.flow.emptyFlow
 import org.jetbrains.skia.EncodedImageFormat
 import realm.ByteReader
+import realm.FileType
 import realm.Home
+import realm.Insides
 import realm.LocalFile
 import realm.Model
 import realm.Platform
 import realm.Player
 import realm.Prefs
 import realm.Recording
+import realm.Source
 import realm.Updater
+import realm.desktop.media.Card
+import realm.desktop.media.lookInside
 import realm.jvm.Dates
 import realm.ui.Grid
 import realm.ui.Main
@@ -44,8 +50,8 @@ internal open class FakePlatform(
     vararg prefs: Pair<String, String>,
     cached: Map<String, String> = emptyMap(),
     override val updater: Updater? = null,
+    override val name: String = "desktop",
 ) : Platform {
-    override val name = "desktop"
     override val prefs = MapPrefs(mutableMapOf(*prefs))
     override val cache = MapPrefs(cached.toMutableMap())
 
@@ -65,7 +71,13 @@ internal open class FakePlatform(
     override suspend fun save(url: String, auth: String?, name: String) = ""
     override suspend fun open(url: String, auth: String?, name: String, mime: String?, progress: (Float) -> Unit) {}
     override suspend fun open(file: LocalFile) {}
-    override val player: Player by lazy { DesktopPlayer(File(out, "ffmpeg"), File(out, "fetched"), Ui, muted = true) }
+    override val player: Player by lazy { DesktopPlayer(File(scratch, "ffmpeg"), File(scratch, "fetched"), Ui, { Card().line }) }
+    override val preview: Player by lazy { DesktopPlayer(File(scratch, "ffmpeg"), File(scratch, "fetched"), Ui, { null }, loops = true) }
+    override var autoplays by mutableStateOf(false)
+
+    override val insides by lazy { Insides(this) }
+    override suspend fun lookInside(source: Source, type: FileType, loudness: Boolean) =
+        lookInside(source, type, loudness, File(scratch, "ffmpeg"))
 
     @Composable
     override fun FullScreen(wide: Boolean) = Unit
@@ -96,6 +108,9 @@ internal class FakeRecording(private val recorded: LocalFile? = null) : Recordin
 }
 
 internal lateinit var out: File
+
+/** Where players unpack and keep what they need: beside the pictures, when there are any. */
+private val scratch get() = if (::out.isInitialized) out else File(System.getProperty("java.io.tmpdir"), "realm-fakes")
 
 internal fun shot(name: String, wDp: Int, hDp: Int, dark: Boolean = true, realtimeMs: Long = 0, content: @Composable () -> Unit) {
     val scene = offscreen(wDp * 2, hDp * 2, Density(2f)) {

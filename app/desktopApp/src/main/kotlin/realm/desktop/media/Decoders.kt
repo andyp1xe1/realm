@@ -146,8 +146,8 @@ internal class Resampler : AutoCloseable {
 /** A film's picture, due [at] seconds; [ratio] is its width over its height before any turning. */
 internal class Still(val at: Double, val image: Image, val ratio: Float)
 
-/** Converts decoded pictures to ones Skia draws, no larger than a screen needs. For one thread. */
-internal class Painter : AutoCloseable {
+/** Converts decoded pictures to ones Skia draws, no longer on any side than [longest]. For one thread. */
+internal class Painter(private val longest: Float = SCREEN) : AutoCloseable {
     private val context = sws_alloc_context().apply {
         flags(SWS_BILINEAR)
         threads(THREADS)
@@ -155,7 +155,7 @@ internal class Painter : AutoCloseable {
     private var target: AVFrame? = null
 
     fun paint(frame: AVFrame, at: Double): Still? {
-        val scale = minOf(1f, LONGEST / max(frame.width(), frame.height()))
+        val scale = minOf(1f, longest / max(frame.width(), frame.height()))
         val w = max(2, (frame.width() * scale).toInt())
         val h = max(2, (frame.height() * scale).toInt())
         val out = target?.takeIf { it.width() == w && it.height() == h } ?: av_frame_alloc().also {
@@ -188,6 +188,6 @@ internal class Painter : AutoCloseable {
 
     private companion object {
         const val THREADS = 4
-        const val LONGEST = 1920f
+        const val SCREEN = 1920f
     }
 }

@@ -86,13 +86,13 @@ class ViewerTest {
     @Test
     fun aSoundPlaysInItsBubbleAndItsLineSeeks() {
         frames()
-        tap(Offset(56f, 520f))
+        tap(Offset(46f, 533f))
         val playing = assertNotNull(platform.player.now)
         assertEquals("song.mp3", playing.track.name)
         assertNull(model.attachments.viewing)
         playing.duration = 100_000
         frames()
-        tap(Offset(220f, 520f))
+        tap(Offset(160f, 547f))
         assertEquals(true, playing.playing)
         assertEquals(true, playing.position in 20_000..80_000, "it's at ${playing.position}")
     }

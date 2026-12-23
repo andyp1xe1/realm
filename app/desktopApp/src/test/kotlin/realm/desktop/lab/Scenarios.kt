@@ -26,7 +26,7 @@ internal val scenarios = listOf(
         inside()
         type("Dump something…", "first thing in here")
         tap("Send")
-        gone("sending…")
+        sent()
         shot("A note sent")
         toSettings("Settings after deploying")
     },
@@ -455,17 +455,19 @@ internal val scenarios = listOf(
     ) {
         sees("buy oat milk")
         until("the picture") { nodes().any { "sunset.png" in it.words } }
+        until("a look inside the video and the sound") { listOf("0:04", "0:02").all { t -> nodes().any { t in it.words } } }
         shot("Every kind of item")
         type("Dump something…", "sent from the lab")
         tap("Send")
-        gone("sending…")
+        sent()
         shot("A note sent")
         world.picks = { listOf(SampleFile("harbour.png", "image/png", Samples.sunset())) }
         tap("Attach files")
         settle()
         shot("A file staged")
         tap("Send")
-        until("the file") { nodes().any { "harbour.png" in it.words } && nodes().none { "sending…" in it.words } }
+        until("the file") { nodes().any { "harbour.png" in it.words } }
+        sent()
         shot("The file sent")
         tap("${tabs()}")
         sees("Lisbon trip")

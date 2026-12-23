@@ -1,28 +1,20 @@
-// A row of the feed for something on its way up, or that failed to get there.
+// A row of the feed for something on its way up, or that failed to get there: the card it will be, with its round button.
 package realm.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -33,6 +25,8 @@ import realm.LocalFile
 import realm.Model
 import realm.Pending
 import realm.Platform
+import realm.Source
+import realm.fileTypeOf
 import realm.readAll
 
 /** A tap looks at a file from here; for a note that failed, it sends it again. */
@@ -40,43 +34,72 @@ import realm.readAll
 internal fun PendingRow(p: Pending, model: Model) {
     val error = p.error
     val file = p.file
-    Row(Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 2.dp)) {
-        Column(Modifier.weight(1f, fill = false)) {
-            val look = Modifier.clip(MaterialTheme.shapes.medium)
-            if (file == null) {
-                val retry = if (error != null) look.clickable(onClickLabel = "Retry") { model.retry(p) } else look
-                Bubble(retry.alpha(if (error != null) 1f else 0.6f)) { NoteContent(p.text.orEmpty()) }
-            } else {
-                val waiting = remember(file) { Attachment.Waiting(file) }
-                Bubble(look.clickable(onClickLabel = tapLabel(waiting, null)) { model.attachments.activate(waiting) }) {
-                    val moving by animateFloatAsState(p.progress)
-                    val image by rememberPicture(file, model.platform, Bitmaps.FULL)
-                    Framed(p.caption) {
-                        FileBody(waiting, Look(image, coming = true, moving = moving.takeIf { error == null }, problem = error))
-                    }
+    val waiting = remember(file) { file?.let(Attachment::Waiting) }
+    ItemCard(
+        model,
+        label = if (waiting != null) {
+            tapLabel(waiting, null)
+        } else if (error != null) {
+            "Try again"
+        } else {
+            ""
+        },
+        onTap = {
+            when {
+                waiting != null -> model.attachments.activate(waiting)
+                error != null -> model.retry(p)
+                else -> return@ItemCard false
+            }
+            true
+        },
+        menu = { open, dismiss -> PendingMenu(p, model, open, dismiss) },
+        modifier = Modifier.semantics { stateDescription = if (error != null) "Failed" else "Sending" },
+    ) { press, tools ->
+        val retry = { model.retry(p) }
+        if (waiting == null) {
+            NoteBody(p.text.orEmpty(), press, tools, Modifier.alpha(if (error == null) 0.6f else 1f)) {
+                if (error != null) {
+                    RoundMark(Look(problem = error, onRetry = retry), MaterialTheme.colorScheme.primaryContainer, size = 24.dp) {}
                 }
             }
-            if (error != null) Meta("failed", MaterialTheme.colorScheme.error) else Meta("sending…")
-        }
-        if (error != null) {
-            Action(Icons.Outlined.Refresh, "Retry") { model.retry(p) }
-            Action(Icons.Outlined.Close, "Dismiss") { model.dismiss(p) }
-        } else if (file != null) {
-            Action(Icons.Outlined.Close, "Cancel upload") { model.dismiss(p) }
+        } else {
+            val moving by animateFloatAsState(p.progress)
+            val image by rememberPicture(waiting.file, model.platform, Bitmaps.FULL)
+            FileBody(
+                waiting,
+                Look(
+                    image,
+                    ratio = model.attachments.ratio(waiting),
+                    inside = model.attachments.inside(waiting),
+                    moving = moving.takeIf { error == null },
+                    problem = error,
+                    caption = p.caption,
+                    press = press,
+                    onStop = { model.dismiss(p) },
+                    onRetry = retry,
+                    tools = tools,
+                ),
+            )
         }
     }
 }
 
-/** [file]'s picture, if it's one the feed would show, decoded to about [size] pixels. */
+/** A photo from [file], or a film's picture, decoded to about [size] pixels; null for anything else. */
 @Composable
-internal fun rememberPicture(file: LocalFile, platform: Platform, size: Int): State<ImageBitmap?> = produceState(null, file) {
-    if (file.mime?.startsWith("image/") != true || file.size !in 1..Model.MAX_INLINE_IMAGE) return@produceState
-    value = withContext(Dispatchers.IO) {
-        runCatching { file.reader().use { it.readAll(file.size.toInt()) } }.getOrNull()?.let { platform.decodeImage(it, size) }
+internal fun rememberPicture(file: LocalFile, platform: Platform, size: Int): State<ImageBitmap?> {
+    val kind = file.mime?.substringBefore('/').orEmpty()
+    if (kind == "video" || kind == "audio") {
+        LaunchedEffect(file) {
+            platform.insides.look(file) { platform.lookInside(Source.Here(file), fileTypeOf(kind, file.size), loudness = true) }
+        }
+        return object : State<ImageBitmap?> {
+            override val value get() = platform.insides.frame(file)
+        }
     }
-}
-
-@Composable
-private fun Action(icon: ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick) { Icon(icon, label, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    return produceState(null, file) {
+        if (kind != "image" || file.size !in 1..Model.MAX_INLINE_IMAGE) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching { file.reader().use { it.readAll(file.size.toInt()) } }.getOrNull()?.let { platform.decodeImage(it, size) }
+        }
+    }
 }

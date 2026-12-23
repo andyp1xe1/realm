@@ -1,6 +1,7 @@
 // Pictures one at a time over the whole window, to zoom into and to leaf through.
 package realm.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -18,6 +19,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -41,8 +44,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import net.engawapg.lib.zoomable.MouseWheelZoom
+import net.engawapg.lib.zoomable.rememberZoomState
+import net.engawapg.lib.zoomable.zoomable
 import realm.Attachment
 import realm.FileType
 import realm.Model
@@ -50,7 +57,7 @@ import realm.Picture
 
 /** Starts at [first]; the feed's other pictures follow, newest first, as further pages load. */
 @Composable
-internal fun PictureViewer(first: Attachment, model: Model, onClose: () -> Unit) {
+internal fun PictureViewer(first: Attachment, model: Model, pull: Animatable<Float, *>, onClose: () -> Unit) {
     val pictures by remember {
         derivedStateOf {
             val all = if (first is Attachment.Posted) {
@@ -94,9 +101,29 @@ internal fun PictureViewer(first: Attachment, model: Model, onClose: () -> Unit)
             keyOf(pictures[it])
         }, pageSpacing = 16.dp, userScrollEnabled = !zoomed) { i ->
             val current = i == pager.settledPage
-            Page(pictures[i], model, current, onZoom = { if (current) zoomed = it }, onTap = { bars = !bars })
+            Page(
+                pictures[i],
+                model,
+                current,
+                onZoom = { if (current) zoomed = it },
+                onTap = { bars = !bars },
+                Modifier.pullToClose(pull, scope, enabled = { !zoomed }, onClose),
+            )
         }
         val shown = pictures.getOrNull(pager.currentPage) ?: first
+        val caption = (shown as? Attachment.Posted)?.item?.text?.takeIf { it.isNotBlank() }
+        val under: (@Composable () -> Unit)? = caption?.let {
+            {
+                Text(
+                    it,
+                    Modifier.padding(12.dp),
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+        Bars(shown, model, bars && pull.value == 0f, onClose, under)
         if (model.platform.name == "desktop") {
             if (pager.currentPage >
                 0
@@ -107,7 +134,6 @@ internal fun PictureViewer(first: Attachment, model: Model, onClose: () -> Unit)
                 Turn(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Older picture", Alignment.CenterEnd) { turn(1) }
             }
         }
-        Bars(shown, model, bars, onClose)
     }
 }
 
@@ -117,30 +143,33 @@ private fun BoxScope.Turn(icon: ImageVector, label: String, at: Alignment, onCli
 }
 
 @Composable
-private fun Page(a: Attachment, model: Model, current: Boolean, onZoom: (Boolean) -> Unit, onTap: () -> Unit) {
+private fun Page(
+    a: Attachment,
+    model: Model,
+    current: Boolean,
+    onZoom: (Boolean) -> Unit,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val files = model.attachments
-    val scope = rememberCoroutineScope()
     var picture by remember { mutableStateOf<Picture?>(null) }
     LaunchedEffect(current) {
         if (picture != null || !(current || files.streams)) return@LaunchedEffect
         picture = files.picture(a)
         if (a is Attachment.Posted) model.loadImage(a.item)
     }
-    val zoom = remember { Zoom() }
+    val zoom = rememberZoomState(maxScale = 8f)
     val zoomChanged by rememberUpdatedState(onZoom)
-    LaunchedEffect(current, zoom.zoomed) {
-        if (current) zoomChanged(zoom.zoomed) else zoom.reset()
+    LaunchedEffect(current, zoom.scale > 1f) {
+        if (current) zoomChanged(zoom.scale > 1f) else zoom.reset()
     }
 
     val image = picture?.image ?: (a as? Attachment.Posted)?.let { model.image(it.item.id) }
+    LaunchedEffect(image) { image?.let { zoom.setContentSize(Size(it.width.toFloat(), it.height.toFloat())) } }
     val alpha by animateFloatAsState(if (image != null) 1f else 0f, tween(ARRIVE_MILLIS))
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().zoomable(zoom, scope, onTap)) {
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().zoomable(zoom, onTap = { onTap() }, mouseWheelZoom = MouseWheelZoom.Enabled)) {
             if (image != null) {
-                LaunchedEffect(image, zoom.box) {
-                    val fit = minOf(zoom.box.width / image.width, zoom.box.height / image.height)
-                    zoom.fitted = Size(image.width * fit, image.height * fit)
-                }
                 Image(image, a.name, Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.Fit)
             }
         }

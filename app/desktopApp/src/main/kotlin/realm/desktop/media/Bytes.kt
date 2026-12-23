@@ -29,6 +29,19 @@ internal class DiskBytes(file: File) : Bytes {
     override fun close() = input.close()
 }
 
+/** Bytes at hand, for a file that isn't on disk. */
+internal class MemoryBytes(private val all: ByteArray) : Bytes {
+    override val size = all.size.toLong()
+    override fun read(at: Long, buf: ByteArray, len: Int): Int {
+        val n = min(len.toLong(), size - at).toInt()
+        if (n <= 0) return -1
+        all.copyInto(buf, 0, at.toInt(), at.toInt() + n)
+        return n
+    }
+
+    override fun close() = Unit
+}
+
 /** What's at [url], in one long request for as long as it's read in order. [auth] gives the Authorization header for each. */
 internal class RemoteBytes(private val url: String, private val auth: () -> String?) : Bytes {
     private class Request(val connection: HttpURLConnection, val body: InputStream, var at: Long)

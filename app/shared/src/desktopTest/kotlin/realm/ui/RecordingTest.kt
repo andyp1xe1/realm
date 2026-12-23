@@ -6,8 +6,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import realm.Api
 import realm.Bearer
@@ -17,6 +17,8 @@ import realm.Model
 import realm.Platform
 import realm.Recording
 import realm.TestPlatform
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executor
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,7 +51,10 @@ class RecordingTest {
     private val platform = object : Platform by TestPlatform(MapPrefs()) {
         override suspend fun startRecording() = StrictRecording().also { made += it }
     }
-    private val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+
+    /** The thread that draws, which the app's coroutines share with it. */
+    private val drawing = ConcurrentLinkedQueue<Runnable>()
+    private val scope = CoroutineScope(Executor(drawing::add).asCoroutineDispatcher() + Job())
     private val model = Model(platform, scope, Api("http://realm.test/api", Bearer { "t" }, "test", MockEngine { respond("") }))
     private val scene = ImageComposeScene(400, 300) { RealmTheme { Composer(model) } }
 
@@ -62,6 +67,7 @@ class RecordingTest {
     private var ms = 0L
 
     private fun frames(n: Int) = repeat(n) {
+        while (true) (drawing.poll() ?: break).run()
         scene.render(ms * 1_000_000)
         ms += 16
         Thread.sleep(16)

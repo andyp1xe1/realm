@@ -89,6 +89,9 @@ internal class NodeWorker(seed: NodeWorker.() -> Unit = {}) : AutoCloseable {
         }
     }
 
+    /** Where what the app knows as [url] really is, and the header the owner is let in with. */
+    fun behind(url: String): Pair<String, String> = base + URI(url).rawPath to OWNER.second
+
     class Reply(val status: Int, val type: String, val body: ByteArray)
 
     private val base get() = "http://localhost:$port"

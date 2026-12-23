@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -340,7 +341,9 @@ fun main(args: Array<String>) {
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.padding(8.dp),
             ) {
-                RecordingPanel(Take(FakeRecording()), onCancel = {}, onReview = {}, onSend = {})
+                val take = remember { Take(FakeRecording()) }
+                LaunchedEffect(take) { take.listen() }
+                RecordingPanel(take, onCancel = {}, onReview = {}, onSend = {})
             }
         }
     }

@@ -2,17 +2,23 @@
 package realm.desktop.lab
 
 import realm.AppVersion
+import realm.FileType
 import realm.LocalFile
 import realm.Player
 import realm.Recording
 import realm.Releases
 import realm.Semver
+import realm.Source
+import realm.Track
 import realm.Updater
 import realm.desktop.DesktopPlayer
 import realm.desktop.DesktopUpdater
 import realm.desktop.FakePlatform
 import realm.desktop.FakeRecording
 import realm.desktop.Ui
+import realm.desktop.media.Card
+import realm.desktop.media.lookInside
+import realm.desktop.media.speakers
 import realm.jvm.JFile
 import realm.newerApp
 import java.awt.GraphicsEnvironment
@@ -23,6 +29,9 @@ internal class LabPlatform(private val world: World, kept: Map<String, String>, 
     FakePlatform(*kept.toList().toTypedArray(), cached = cached, updater = LabUpdater(world, world.installed, home)) {
     override val isForeground = true
     override val canTakePhoto = false
+
+    /** Not while the lab walks by itself: what it sees then would change under it. */
+    override var autoplays = !GraphicsEnvironment.isHeadless()
 
     override suspend fun authorize(url: String, port: Int, path: String) = world.consent(url)
 
@@ -48,8 +57,25 @@ internal class LabPlatform(private val world: World, kept: Map<String, String>, 
 
     override suspend fun open(file: LocalFile) = world.wrote("opened ${file.name}")
 
+    override suspend fun lookInside(source: Source, type: FileType, loudness: Boolean) =
+        lookInside(world.reachable(source), type, loudness, natives)
+
+    override val preview: Player by lazy { Reaching(DesktopPlayer(natives, File(home, "fetched"), Ui, { null }, loops = true)) }
+
     override val player: Player by lazy {
-        DesktopPlayer(File(home, "ffmpeg"), File(home, "fetched"), Ui, muted = GraphicsEnvironment.isHeadless())
+        Reaching(DesktopPlayer(natives, File(home, "fetched"), Ui, if (GraphicsEnvironment.isHeadless()) ({ Card().line }) else ::speakers))
+    }
+
+    /** Stops what plays, as the app's end does. */
+    fun quiet() = listOf(player, preview).forEach { it.stop() }
+
+    private inner class Reaching(private val real: Player) : Player by real {
+        override fun play(track: Track, at: Long) = real.play(Track(track.key, track.name, world.reachable(track.source)), at)
+    }
+
+    private companion object {
+        /** Kept between runs, as it takes a while to unpack. */
+        val natives = File(System.getProperty("realm.lab", "build/lab"), "ffmpeg")
     }
 }
 

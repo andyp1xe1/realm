@@ -11,7 +11,4 @@ Leave a loading or empty area blank, or fade its content in. Don't fill it with 
 - `Signing in…`
 - `Logging in…`
 - `Creating…`
-- `sending…`
-- `uploading…`
-- `Share link…`
 - `realm.someone.dev/s/…`

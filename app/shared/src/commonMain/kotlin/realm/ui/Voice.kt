@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,15 +50,10 @@ private val BarGap = 2.dp
 @Composable
 fun RecordingPanel(take: Take, onCancel: () -> Unit, onReview: () -> Unit, onSend: () -> Unit, modifier: Modifier = Modifier) {
     var elapsed by remember { mutableLongStateOf(take.since.elapsedNow().inWholeSeconds) }
-    val levels = remember { mutableStateListOf<Float>() }
     LaunchedEffect(take) {
-        var smooth = 0f
         while (true) {
             elapsed = take.since.elapsedNow().inWholeSeconds
-            smooth = smooth * 0.35f + take.level() * 0.65f
-            levels.add(smooth.coerceIn(0f, 1f))
-            if (levels.size > 400) levels.removeRange(0, levels.size - 400)
-            delay(60)
+            delay(200)
         }
     }
     val pulse by rememberInfiniteTransition().animateFloat(
@@ -74,7 +68,7 @@ fun RecordingPanel(take: Take, onCancel: () -> Unit, onReview: () -> Unit, onSen
             val w = BarWidth.toPx()
             val step = w + BarGap.toPx()
             val slots = (size.width / step).toInt()
-            val shown = levels.takeLast(slots)
+            val shown = take.levels.takeLast(slots)
             val mid = size.height / 2
             for (i in 0 until slots) {
                 val level = shown.getOrNull(i - (slots - shown.size))

@@ -2,6 +2,9 @@ package realm.desktop
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.window.WindowPlacement
 import kotlinx.coroutines.Dispatchers
@@ -9,11 +12,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
+import realm.FileType
 import realm.Incoming
+import realm.Insides
 import realm.LocalFile
 import realm.Platform
 import realm.Recording
+import realm.Source
 import realm.Updater
+import realm.desktop.media.lookInside
 import realm.jvm.Dates
 import realm.jvm.DiskCache
 import realm.jvm.FileStore
@@ -56,6 +63,10 @@ class DesktopPlatform : Platform {
     override val isForeground = true
     override val updater: Updater? = DesktopUpdater.find()
     var window: Frame? = null
+        set(value) {
+            field = value
+            value?.addWindowStateListener { autoplays = it.newState and Frame.ICONIFIED == 0 }
+        }
 
     override val prefs = SettingsFile(File(configHome(), "app.json"))
 
@@ -158,7 +169,13 @@ class DesktopPlatform : Platform {
         if (!canOpen || runCatching { Desktop.getDesktop().open(file) }.isFailure) ProcessBuilder("xdg-open", file.path).start()
     }
 
-    override val player = DesktopPlayer(natives = File(cacheHome(), "ffmpeg"), fetched = File(tmp(), OPENED))
+    private val natives = File(cacheHome(), "ffmpeg")
+    override val player = DesktopPlayer(natives, fetched = File(tmp(), OPENED))
+    override val preview = DesktopPlayer(natives, fetched = File(tmp(), OPENED), line = { null }, loops = true)
+    override var autoplays by mutableStateOf(true)
+        private set
+    override val insides = Insides(this)
+    override suspend fun lookInside(source: Source, type: FileType, loudness: Boolean) = lookInside(source, type, loudness, natives)
 
     @Composable
     override fun FullScreen(wide: Boolean) {

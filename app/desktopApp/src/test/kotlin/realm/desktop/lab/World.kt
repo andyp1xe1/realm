@@ -32,11 +32,13 @@ import realm.LocalFile
 import realm.Prefs
 import realm.R2NotEnabled
 import realm.Semver
+import realm.Source
 import realm.desktop.Desk
 import realm.desktop.FakeCloud
 import realm.desktop.MapPrefs
 import realm.json
 import java.io.File
+import java.net.URI
 import java.nio.file.Files
 
 /** Something that's wrong, and can be put right or wrong while the app runs. */
@@ -110,6 +112,7 @@ internal class World(
     /** Starts the app again as version [to], from what the last run kept. */
     fun restart(to: Semver? = null) {
         if (to != null) installed = AppVersion(to)
+        platform.quiet()
         platform = LabPlatform(this, platform.kept().toMap(), platform.stored(), home)
         run++
     }
@@ -215,6 +218,14 @@ internal class World(
 
     private suspend fun stand(scope: MockRequestHandleScope, req: HttpRequestData) = cloud.engine.config.requestHandlers.first()(scope, req)
 
+    /** [source] as FFmpeg can reach it, which asks for files past [Wire]. */
+    fun reachable(source: Source): Source {
+        if (source !is Source.There) return source
+        val worker = if (URI(source.url).host == FRIEND) checkNotNull(friends) else node
+        val (url, owner) = worker.behind(source.url)
+        return Source.There(url, source.streams) { source.auth()?.let { owner } }
+    }
+
     private suspend fun ask(worker: NodeWorker, scope: MockRequestHandleScope, req: HttpRequestData): HttpResponseData {
         val headers = listOfNotNull(
             req.headers["X-Realm-Source"]?.let { "x-realm-source" to it },
@@ -236,6 +247,7 @@ internal class World(
 
     override fun close() {
         scope.cancel()
+        platform.quiet()
         node.close()
         friends?.close()
         home.deleteRecursively()

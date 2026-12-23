@@ -1,7 +1,7 @@
-// How each type of file looks in its bubble, in a tab's tile, on its way up and staged in the composer.
+// How each type of file looks: in its card in the feed, in a tab's tile, on its way up, and staged in the composer.
 package realm.ui
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,70 +19,85 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import realm.Attachment
 import realm.FileType
+import realm.Inside
 import realm.Playback
 import realm.Player
 import realm.Tap
 import realm.clockTime
+import realm.givenName
 import realm.humanSize
 
 /**
- * What's going on with a file, for its body to show. [moving] is how much of it has gone up or come down, 0 to 1, while it does;
- * [problem] is why it didn't. [coming] is whether its [image] is on the way. [small] is for a square a few letters wide.
+ * What's known of a file and going on with it, for its body to show: its picture as an [image], which will be of this
+ * [ratio]; what's [inside] it; the [preview] playing in the feed; how much of it has gone up or come down in [moving], 0 to
+ * 1, while it does; and the [problem] that stopped it. [tools] are the buttons in its corner. [small] is for a square a few letters wide.
  */
 internal class Look(
     val image: ImageBitmap? = null,
-    val coming: Boolean = false,
+    val small: Boolean = false,
+    val ratio: Float? = null,
+    val inside: Inside? = null,
     val playback: Playback? = null,
     val player: Player? = null,
+    val preview: Playback? = null,
+    val previewer: Player? = null,
     val moving: Float? = null,
     val problem: String? = null,
-    val small: Boolean = false,
+    val caption: String? = null,
+    val time: String? = null,
+    val press: Press? = null,
+    val onStop: (() -> Unit)? = null,
+    val onRetry: (() -> Unit)? = null,
+    val tools: (@Composable (Corner) -> Unit)? = null,
 )
 
-/** [a] drawn as what it is. The mark for what a tap does is always at the start of the lowest line. */
+/** The width of every card, so that their edges line up; only a narrow picture's is less. */
+internal val CardWidth = 340.dp
+
+private val Inset = 10.dp
+
+/** Between a card's round button and its lines, and between those and its end. */
+private val TextGap = 12.dp
+
+/** What the buttons in a card's corner take of its lines. */
+private val CornerRoom = ToolSize * 2
+
+/** [a] drawn as what it is, with its caption and time. */
 @Composable
 internal fun FileBody(a: Attachment, look: Look) {
+    if (look.small) return SmallBody(a, look)
     when (a.type) {
-        FileType.Picture -> PictureBody(a, look)
-        FileType.VoiceNote -> VoiceBody(a, look)
-        FileType.Sound -> SoundBody(a, look)
-        FileType.Film -> FilmBody(a, look)
-        FileType.Plain -> PlainBody(a, look)
+        FileType.Picture, FileType.Film -> VisualBody(a, look)
+        FileType.Sound -> Card(look) { SoundLines(a, look) }
+        FileType.Plain -> Card(look) { FileLines(a, look) }
     }
 }
 
@@ -92,267 +108,199 @@ internal fun tapLabel(a: Attachment, playback: Playback?): String = when (a.type
     Tap.Open -> "Open"
 }
 
-/** A photo, edge to edge. */
+/** A photo or a film: the picture is the card. */
 @Composable
-private fun PictureBody(a: Attachment, look: Look) {
-    val image = look.image
-    if (look.small) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (image != null) {
-                Image(image, a.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else {
-                Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+private fun VisualBody(a: Attachment, look: Look) {
+    val film = a.type == FileType.Film
+    val ratio = (look.ratio ?: look.image?.let { it.width.toFloat() / it.height } ?: if (film) 16f / 9 else 4f / 3).coerceIn(0.5f, 2f)
+    Column(Modifier.widthIn(max = minOf(CardWidth, Tallest * ratio))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+            Shown(look.image, a.name)
+            if (look.preview != null) look.previewer?.Picture(Modifier.fillMaxSize())
+            Centre(film, look)
+            val length = look.inside?.millis ?: look.preview?.duration
+            if (film &&
+                length != null
+            ) {
+                Pill(clockTime(length - (look.preview?.position ?: 0)), Modifier.align(Alignment.TopStart).padding(8.dp))
             }
+            look.tools?.let { Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) { it(Corner.Picture) } }
+            if (look.caption.isNullOrBlank() && look.time != null) Pill(look.time, Modifier.align(Alignment.BottomEnd).padding(8.dp))
         }
-        return
-    }
-    Box(Modifier.widthIn(max = 340.dp).fillMaxWidth()) {
-        Crossfade(image, animationSpec = tween(ARRIVE_MILLIS)) { bmp ->
-            if (bmp != null) {
-                val ratio = (bmp.width.toFloat() / bmp.height).coerceIn(TALLEST, 2.5f)
-                Image(bmp, a.name, Modifier.fillMaxWidth().aspectRatio(ratio), contentScale = ContentScale.Crop)
-            } else {
-                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                }
-            }
-        }
-        val said = said(look, a)
-        if (look.moving != null || look.problem != null) {
-            OverPicture { Lowest(a.name, said, look, Icons.Outlined.Image, color = MaterialTheme.colorScheme.onSurface) }
-        } else if (image == null && !look.coming) {
-            Lowest(a.name, said, look, Icons.Outlined.Image, Modifier.align(Alignment.BottomStart))
-        }
+        Caption(look)
     }
 }
 
-/** A picture's least width over its height in the feed, which crops taller ones. */
-private const val TALLEST = 0.8f
+private val Tallest = 420.dp
 
-/** The recorder's own strip: strokes that fill as it's heard, and a microphone. */
+/** [image] over all of the box, fading in as it comes. */
 @Composable
-private fun VoiceBody(a: Attachment, look: Look) {
-    if (look.small) return SmallSound(Icons.Filled.Mic)
-    Row(Modifier.padding(10.dp).widthIn(max = 300.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        PlayingMark(look)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            SeekBar(look.playback, look.player, height = 28.dp, ticks = true)
-            Details(heard(look, a), look)
-        }
-        Spacer(Modifier.width(10.dp))
-        Icon(Icons.Filled.Mic, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(4.dp))
+private fun Shown(image: ImageBitmap?, name: String) {
+    val alpha by animateFloatAsState(if (image != null) 1f else 0f, tween(ARRIVE_MILLIS))
+    Box(Modifier.fillMaxSize().semantics { contentDescription = name }) {
+        if (image != null) Image(image, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.Crop)
     }
 }
 
-/** A record: its cover, its title, and how far it has played. */
+/** The round button in the middle of a picture: to play a film that isn't playing by itself, or how its sending goes. */
 @Composable
-private fun SoundBody(a: Attachment, look: Look) {
-    if (look.small) return SmallSound(Icons.Filled.MusicNote)
-    Row(Modifier.padding(10.dp).widthIn(max = 380.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.small).background(cover()), contentAlignment = Alignment.Center) {
-            Icon(
-                Icons.Filled.MusicNote,
-                null,
-                Modifier.align(Alignment.TopEnd).padding(5.dp).size(14.dp),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-            )
-            PlayingMark(look)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(end = 6.dp)) {
-            Text(
-                a.name.substringBeforeLast('.'),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            SeekBar(look.playback, look.player)
-            Details(heard(look, a), look)
-        }
+private fun BoxScope.Centre(film: Boolean, look: Look) {
+    val busy = look.moving != null || look.problem != null
+    if (!busy && (!film || look.preview != null)) return
+    RoundMark(look, Glass, Modifier.align(Alignment.Center), 56.dp) {
+        Icon(Icons.Filled.PlayArrow, null, Modifier.size(32.dp), tint = Color.White)
     }
 }
 
+/** What sound and files share: [lines], the tools in the corner, and a caption. */
 @Composable
-private fun SmallSound(icon: ImageVector) {
-    Box(Modifier.fillMaxSize().background(cover()), contentAlignment = Alignment.Center) {
-        Mark(Icons.Filled.PlayArrow, small = true)
-        Icon(icon, null, Modifier.align(Alignment.BottomEnd).padding(5.dp).size(13.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-    }
-}
-
-@Composable
-private fun cover() = Brush.linearGradient(
-    listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), MaterialTheme.colorScheme.primaryContainer),
-)
-
-/** A strip of film, always dark, with its holes along both edges. */
-@Composable
-private fun FilmBody(a: Attachment, look: Look) {
-    val holes = if (look.small) 4.dp else 7.dp
-    val strip = Modifier.background(FilmDark).drawBehind {
-        val hole = Size(holes.toPx() * 1.3f, holes.toPx())
-        val step = hole.width * 2
-        val edge = holes.toPx() * 0.7f
-        val count = (size.width / step).toInt()
-        val start = (size.width - count * step + step - hole.width) / 2
-        for (i in 0 until count) {
-            for (y in listOf(edge, size.height - edge - hole.height)) {
-                drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(start + i * step, y), hole, CornerRadius(hole.height * 0.25f))
-            }
+private fun Card(look: Look, lines: @Composable () -> Unit) {
+    Column(Modifier.width(CardWidth)) {
+        Box {
+            lines()
+            look.tools?.let { Box(Modifier.align(Alignment.TopEnd)) { it(Corner.Card) } }
         }
-    }
-    if (look.small) {
-        Box(Modifier.fillMaxSize().then(strip), contentAlignment = Alignment.Center) { Mark(Icons.Filled.PlayArrow, small = true) }
-    } else {
-        Box(Modifier.widthIn(max = 340.dp).fillMaxWidth().aspectRatio(16f / 9).then(strip).padding(vertical = 14.dp)) {
-            Lowest(a.name, said(look, a), look, Icons.Filled.PlayArrow, Modifier.align(Alignment.BottomStart), Color.White)
-        }
+        Caption(look)
     }
 }
 
-private val FilmDark = Color(0xFF08080A)
-
-/** A sheet with what kind it is on it, and the way out to an app that knows it. */
+/** A row of a card, starting with [start] in the round button's place, or that left empty. */
 @Composable
-private fun PlainBody(a: Attachment, look: Look) {
-    val icon = if (a.mime?.startsWith("text/") == true) Icons.Outlined.Description else Icons.AutoMirrored.Outlined.InsertDriveFile
-    if (look.small) {
-        Column(Modifier.fillMaxSize().padding(top = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-            Text(
-                extension(a).orEmpty(),
-                fontSize = 9.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-        }
-        return
-    }
-    Row(Modifier.widthIn(min = 220.dp), verticalAlignment = Alignment.CenterVertically) {
-        Lowest(a.name, said(look, a), look, icon, Modifier.weight(1f, fill = false))
-        Icon(
-            Icons.AutoMirrored.Filled.OpenInNew,
-            null,
-            Modifier.padding(end = 14.dp).size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun CardRow(start: (@Composable () -> Unit)? = null, end: Dp = CornerRoom, content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = Inset, end = end), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(MarkSize)) { start?.invoke() }
+        Spacer(Modifier.width(TextGap))
+        content()
     }
 }
 
-/** The mark, the name and the details, as at the bottom of every file that has no line to play along. */
+/** A detail, then the time at the card's end, unless its caption has that. */
 @Composable
-private fun Lowest(
-    name: String,
-    details: String,
-    look: Look,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    color: Color = Color.Unspecified,
-) {
-    Row(modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Moving(look) { Mark(icon) }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.padding(end = 6.dp)) {
-            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, color = color)
-            Details(details, look, if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurfaceVariant else color.copy(alpha = 0.7f))
-        }
-    }
+private fun RowScope.Last(detail: String, look: Look) {
+    Time(detail)
+    Spacer(Modifier.weight(1f))
+    if (look.caption.isNullOrBlank() && look.time != null) Time(look.time)
 }
 
+/**
+ * Any sound, recorded here or not: its title, where it has one; the round button and how loud it is; its length, or how far
+ * it has got.
+ */
 @Composable
-private fun BoxScope.OverPicture(content: @Composable () -> Unit) {
-    Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f)))
-    Box(Modifier.align(Alignment.BottomStart)) { content() }
-}
-
-@Composable
-private fun PlayingMark(look: Look) {
+private fun SoundLines(a: Attachment, look: Look) {
+    val title = look.inside?.title ?: givenName(a.name)
     val playing = look.playback?.playing == true
-    Moving(look) {
-        Mark(
-            when {
-                look.playback?.error != null -> Icons.Filled.Replay
-                playing -> Icons.Filled.Pause
-                else -> Icons.Filled.PlayArrow
+    Column(Modifier.padding(vertical = Inset)) {
+        if (title != null) CardRow { Title(title, look.inside?.artist) }
+        CardRow(
+            start = {
+                RoundMark(look, MaterialTheme.colorScheme.primary) {
+                    val icon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow
+                    Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                }
             },
-            busy = playing && look.playback.waiting,
-        )
-    }
-}
-
-/** [mark], or in its place how far the file has got on its way, or that it failed. */
-@Composable
-private fun Moving(look: Look, mark: @Composable () -> Unit) {
-    if (look.moving == null && look.problem == null) return mark()
-    Box(
-        Modifier.size(MarkSize).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (look.problem != null) {
-            Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-        } else {
-            Ring(look.moving ?: 0f)
+        ) {
+            val named = if (title == null) Modifier.semantics { contentDescription = a.name } else Modifier
+            SeekBar(look.playback, look.player, named, look.inside?.loudness)
         }
+        val now = look.playback?.takeIf { it.duration != null && (it.playing || it.position > 0) }
+        val at = now?.position ?: look.inside?.millis ?: look.playback?.duration
+        CardRow(end = TextGap) { Last(at?.let(::clockTime).orEmpty(), look) }
     }
 }
 
-private val MarkSize = 42.dp
-
-/** The round mark for what a tap does; [busy] draws a ring in it once waiting takes long. */
 @Composable
-private fun Mark(icon: ImageVector, small: Boolean = false, busy: Boolean = false) {
-    val size = if (small) 28.dp else MarkSize
-    Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-        Icon(icon, null, if (small) Modifier.size(18.dp) else Modifier, tint = MaterialTheme.colorScheme.onPrimary)
-        if (busy) Delayed { CircularProgressIndicator(Modifier.size(size - 6.dp), MaterialTheme.colorScheme.onPrimary, 2.dp) }
-    }
-}
-
-/** How much of a file has come or gone, 0 to 1. */
-@Composable
-internal fun Ring(progress: Float, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onPrimaryContainer) {
-    CircularProgressIndicator(
-        progress = { progress },
-        modifier = modifier.size(26.dp),
-        strokeWidth = 2.5.dp,
-        color = color,
-        trackColor = color.copy(alpha = 0.15f),
-        gapSize = 0.dp,
-    )
-}
-
-@Composable
-private fun Details(text: String, look: Look, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    val failed = look.problem != null || look.playback?.error != null
+private fun Title(title: String, artist: String?) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
-        text,
+        buildAnnotatedString {
+            append(title)
+            if (artist != null) withStyle(SpanStyle(muted, fontWeight = FontWeight.Normal)) { append("  $artist") }
+        },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        style = MaterialTheme.typography.labelSmall,
-        color = if (failed) MaterialTheme.colorScheme.error else color,
+        style = MaterialTheme.typography.bodyLarge,
+        fontWeight = FontWeight.Medium,
     )
 }
 
-private fun extension(a: Attachment) = a.name.substringAfterLast('.', "").takeIf { it.length in 1..5 }?.uppercase()
-
-/** Its size and kind, how much of it has moved, or what went wrong. */
-private fun said(look: Look, a: Attachment): String {
-    val size = a.size
-    return when {
-        look.problem != null -> look.problem
-        look.moving != null && size != null -> "${humanSize((size * look.moving).toLong())} of ${humanSize(size)}"
-        look.moving != null -> "uploading…"
-        else -> listOfNotNull(humanSize(size).ifEmpty { null }, extension(a)).joinToString(" · ")
+@Composable
+private fun FileLines(a: Attachment, look: Look) {
+    Column(Modifier.padding(vertical = Inset)) {
+        CardRow(start = { RoundMark(look, colorOf(a)) { Letters(a) } }, end = TextGap) {
+            Column {
+                Text(
+                    a.name,
+                    Modifier.padding(end = CornerRoom - TextGap),
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Row { Last(humanSize(a.size), look) }
+            }
+        }
     }
 }
 
-/** For what plays: where it is, once that's known. */
-private fun heard(look: Look, a: Attachment): String {
-    val now = look.playback
-    val length = now?.duration
-    return now?.error ?: if (length != null) "${clockTime(now.position)} / ${clockTime(length)}" else said(look, a)
+@Composable
+private fun Caption(look: Look) {
+    if (look.caption.isNullOrBlank()) return
+    Words(
+        look.caption,
+        12,
+        look.press,
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+    ) { look.time?.let { Time(it) } }
 }
+
+/** [a] in a small square: its picture, or its mark. */
+@Composable
+private fun SmallBody(a: Attachment, look: Look) {
+    when (a.type) {
+        FileType.Picture, FileType.Film -> Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+            Shown(look.image, a.name)
+            if (a.type == FileType.Film) SmallPlay(Glass, Color.White)
+        }
+
+        FileType.Sound -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            SmallPlay(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+        }
+
+        FileType.Plain -> Box(Modifier.fillMaxSize().background(colorOf(a)), contentAlignment = Alignment.Center) { Letters(a) }
+    }
+}
+
+@Composable
+private fun SmallPlay(color: Color, on: Color) {
+    RoundMark(Look(), color, size = 32.dp) { Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp), tint = on) }
+}
+
+private fun extension(a: Attachment) = a.name.substringAfterLast('.', "").lowercase().takeIf { it.length in 1..4 }
+
+/** A file's type mark: its extension's letters, or a sheet when it has none. */
+@Composable
+private fun Letters(a: Attachment) {
+    val letters = extension(a)?.uppercase()
+    if (letters == null) {
+        Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, tint = Color.White)
+    } else {
+        Text(letters, color = Color.White, fontSize = if (letters.length > 3) 12.sp else 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** The colour people know [a]'s type by, dark enough for white letters. */
+private fun colorOf(a: Attachment): Color = when (extension(a)) {
+    "pdf" -> Color(0xFFCB3A35)
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "jar" -> Color(0xFFA36200)
+    "xls", "xlsx", "csv", "ods", "tsv" -> Color(0xFF257A4A)
+    "doc", "docx", "odt", "rtf", "txt", "md" -> Color(0xFF3A6EA5)
+    "ppt", "pptx", "odp", "key" -> Color(0xFFBF4F1D)
+    "apk", "exe", "deb", "rpm", "dmg", "iso" -> Color(0xFF56707F)
+    in CODE -> Color(0xFF3B62C4)
+    else -> Color(0xFF66667A)
+}
+
+private val CODE = (
+    "kt kts java js mjs ts tsx jsx py go rs c h cpp hpp cs rb php sh bash sql html css scss json yml yaml toml xml swift nix lua vue"
+    ).split(' ').toSet()

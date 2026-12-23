@@ -34,6 +34,7 @@ import org.bytedeco.ffmpeg.global.avutil.AVMEDIA_TYPE_AUDIO
 import org.bytedeco.ffmpeg.global.avutil.AVMEDIA_TYPE_VIDEO
 import org.bytedeco.ffmpeg.global.avutil.AV_LOG_FATAL
 import org.bytedeco.ffmpeg.global.avutil.AV_NOPTS_VALUE
+import org.bytedeco.ffmpeg.global.avutil.av_dict_get
 import org.bytedeco.ffmpeg.global.avutil.av_display_rotation_get
 import org.bytedeco.ffmpeg.global.avutil.av_free
 import org.bytedeco.ffmpeg.global.avutil.av_log_set_level
@@ -42,6 +43,8 @@ import org.bytedeco.javacpp.BytePointer
 import org.bytedeco.javacpp.IntPointer
 import org.bytedeco.javacpp.Pointer
 import java.io.IOException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -53,12 +56,34 @@ internal class TimeBase(private val unit: Double, private val start: Double) {
     fun seconds(ts: Long): Double? = if (ts == AV_NOPTS_VALUE) null else ts * unit - start
 }
 
+/**
+ * What FFmpeg calls back into. JavaCPP has ten places for each kind and hands them out without a lock, so two files opened at
+ * once could end up reading each other: they're taken one at a time here, and no more than there are.
+ */
+private object Callbacks {
+    val free = Semaphore(8)
+
+    fun <T> make(callback: () -> T): T = synchronized(this, callback)
+
+    fun drop(vararg callbacks: Pointer) {
+        synchronized(this) { callbacks.forEach { it.close() } }
+        free.release()
+    }
+}
+
 /** The packets of [bytes]. For one thread; close it once the decoders of its streams are closed. */
 internal class Demuxer(private val bytes: Bytes) : AutoCloseable {
     private var at = 0L
     private var failure: IOException? = null
 
-    private val reader = object : Read_packet_Pointer_BytePointer_int() {
+    init {
+        if (!Callbacks.free.tryAcquire(20, TimeUnit.SECONDS)) throw IOException("Too many files are open")
+    }
+
+    private val reader = Callbacks.make { Reader() }
+    private val seeker = Callbacks.make { Seeker() }
+
+    private inner class Reader : Read_packet_Pointer_BytePointer_int() {
         private val chunk = ByteArray(BUFFER)
         override fun call(opaque: Pointer?, buf: BytePointer, size: Int): Int = try {
             val n = bytes.read(at, chunk, min(size, chunk.size))
@@ -75,7 +100,7 @@ internal class Demuxer(private val bytes: Bytes) : AutoCloseable {
         }
     }
 
-    private val seeker = object : Seek_Pointer_long_int() {
+    private inner class Seeker : Seek_Pointer_long_int() {
         override fun call(opaque: Pointer?, offset: Long, whence: Int): Long {
             at = when (whence and AVSEEK_FORCE.inv()) {
                 AVSEEK_SIZE -> return bytes.size
@@ -118,7 +143,7 @@ internal class Demuxer(private val bytes: Bytes) : AutoCloseable {
                 if (i != sound?.index() && i != film?.index()) format.streams(i).discard(AVDISCARD_ALL)
             }
             seconds = format.duration().takeIf { it > 0 }?.let { it / MICROS }
-        } catch (e: IOException) {
+        } catch (e: Throwable) {
             close()
             throw e
         }
@@ -126,6 +151,11 @@ internal class Demuxer(private val bytes: Bytes) : AutoCloseable {
 
     private fun best(type: Int): AVStream? =
         av_find_best_stream(format, type, -1, -1, null as AVCodec?, 0).takeIf { it >= 0 }?.let(format::streams)
+
+    /** What the file says of itself under [name], as in title or artist. */
+    fun tag(name: String): String? = listOfNotNull(format.metadata(), sound?.metadata()).firstNotNullOfOrNull { tags ->
+        av_dict_get(tags, name, null, 0)?.value()?.getString(Charsets.UTF_8)?.trim()?.takeIf { it.isNotEmpty() }
+    }
 
     fun timeBase(s: AVStream): TimeBase {
         val start = format.start_time().takeIf { it != AV_NOPTS_VALUE } ?: 0
@@ -172,8 +202,7 @@ internal class Demuxer(private val bytes: Bytes) : AutoCloseable {
         if (opened) avformat_close_input(format)
         av_free(io.buffer())
         avio_context_free(io)
-        reader.close()
-        seeker.close()
+        Callbacks.drop(reader, seeker)
     }
 
     private companion object {

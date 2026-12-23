@@ -14,6 +14,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -24,6 +27,9 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalView
@@ -44,11 +50,14 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
 import realm.AppVersion
 import realm.ByteReader
+import realm.FileType
 import realm.Incoming
+import realm.Insides
 import realm.LocalFile
 import realm.Platform
 import realm.Prefs
 import realm.Recording
+import realm.Source
 import realm.Updater
 import realm.jvm.Dates
 import realm.jvm.DiskCache
@@ -207,19 +216,52 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         throw IOException("No app can open $name")
     }
 
-    override val player = AndroidPlayer(activity, File(activity.cacheDir, Temp.Open.dir)) { file ->
-        when (file) {
-            is TempFile -> Uri.fromFile(file.file)
-            is UriFile -> file.uri
-            else -> null
-        }
+    private fun uriOf(file: LocalFile): Uri? = when (file) {
+        is TempFile -> Uri.fromFile(file.file)
+        is UriFile -> file.uri
+        else -> null
     }
+
+    private val fetched = File(activity.cacheDir, Temp.Open.dir)
+    override val player = AndroidPlayer(activity, fetched, uriOf = ::uriOf)
+    override val preview = AndroidPlayer(activity, fetched, silent = true, ::uriOf)
+
+    private var onScreen by mutableStateOf(false)
+    private var free by mutableStateOf(false)
+    override val autoplays get() = onScreen && free
+    override val insides = Insides(this)
+    override suspend fun lookInside(source: Source, type: FileType, loudness: Boolean) =
+        lookInside(activity, source, type, loudness, ::uriOf)
 
     init {
         activity.lifecycle.addObserver(
             object : DefaultLifecycleObserver {
-                override fun onStop(owner: LifecycleOwner) = player.pause()
-                override fun onDestroy(owner: LifecycleOwner) = player.release()
+                private val network = activity.getSystemService(ConnectivityManager::class.java)
+                private val watch = object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(n: Network, now: NetworkCapabilities) {
+                        free = now.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    }
+
+                    override fun onLost(n: Network) {
+                        free = false
+                    }
+                }
+
+                override fun onStart(owner: LifecycleOwner) {
+                    onScreen = true
+                    network.registerDefaultNetworkCallback(watch)
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    onScreen = false
+                    network.unregisterNetworkCallback(watch)
+                    player.pause()
+                }
+
+                override fun onDestroy(owner: LifecycleOwner) {
+                    player.release()
+                    preview.release()
+                }
             },
         )
     }

@@ -4,7 +4,6 @@ package realm.android
 import android.content.Context
 import android.net.Uri
 import android.os.Looper
-import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -12,7 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -24,6 +23,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,9 +47,17 @@ import java.io.File
 import java.io.IOException
 import androidx.media3.common.Player as Media3Player
 
-/** [uriOf] gives a file on this device as Android names it; files fetched whole are kept in [fetched]. */
+/**
+ * [uriOf] gives a file on this device as Android names it; files fetched whole are kept in [fetched]. When [silent], it
+ * plays films over and over without sound, leaving what's heard alone.
+ */
 @OptIn(UnstableApi::class)
-class AndroidPlayer(private val context: Context, private val fetched: File, private val uriOf: (LocalFile) -> Uri?) : Player {
+class AndroidPlayer(
+    private val context: Context,
+    private val fetched: File,
+    private val silent: Boolean = false,
+    private val uriOf: (LocalFile) -> Uri?,
+) : Player {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private var made: ExoPlayer? = null
     private var follow: Job? = null
@@ -61,10 +70,16 @@ class AndroidPlayer(private val context: Context, private val fetched: File, pri
     private fun exo(): ExoPlayer = made ?: ExoPlayer.Builder(context)
         .setLooper(Looper.getMainLooper())
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, web())))
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-        .setHandleAudioBecomingNoisy(true)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), !silent)
+        .setHandleAudioBecomingNoisy(!silent)
         .build()
         .also {
+            if (silent) {
+                it.volume = 0f
+                it.repeatMode = Media3Player.REPEAT_MODE_ONE
+                it.trackSelectionParameters =
+                    it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            }
             it.addListener(Listener())
             made = it
         }
@@ -117,14 +132,14 @@ class AndroidPlayer(private val context: Context, private val fetched: File, pri
         }
     }
 
-    override fun play(track: Track) {
+    override fun play(track: Track, at: Long) {
         stop()
         val playback = Playback(track)
         now = playback
         follow = scope.launch {
             try {
                 val exo = exo()
-                exo.setMediaItem(MediaItem.fromUri(uri(track)))
+                exo.setMediaItem(MediaItem.fromUri(uri(track)), at)
                 exo.playWhenReady = playback.playing
                 exo.prepare()
                 while (true) {
@@ -189,12 +204,13 @@ class AndroidPlayer(private val context: Context, private val fetched: File, pri
 
     @Composable
     override fun Picture(modifier: Modifier) {
-        AndroidView(
-            factory = { context -> TextureView(context).also { exo().setVideoTextureView(it) } },
-            modifier = modifier,
-            update = { it.keepScreenOn = now?.playing == true },
-        )
-        DisposableEffect(Unit) { onDispose { made?.clearVideoSurface() } }
+        PlayerSurface(exo(), modifier, SURFACE_TYPE_TEXTURE_VIEW)
+        val view = LocalView.current
+        val awake = !silent && now?.playing == true
+        DisposableEffect(view, awake) {
+            view.keepScreenOn = awake
+            onDispose { view.keepScreenOn = false }
+        }
     }
 
     private companion object {

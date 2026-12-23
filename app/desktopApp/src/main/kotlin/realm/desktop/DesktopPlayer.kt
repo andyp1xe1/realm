@@ -15,38 +15,31 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
-import realm.ApiException
-import realm.LocalFile
 import realm.Playback
 import realm.Player
-import realm.Source
 import realm.Track
-import realm.desktop.media.Bytes
-import realm.desktop.media.DiskBytes
 import realm.desktop.media.Engine
-import realm.desktop.media.RemoteBytes
 import realm.desktop.media.Still
+import realm.desktop.media.bytes
 import realm.desktop.media.speakers
-import realm.jvm.JFile
-import realm.jvm.download
-import realm.jvm.openedFile
+import realm.desktop.media.unpackFFmpegInto
 import java.io.File
-import java.io.IOException
+import javax.sound.sampled.SourceDataLine
 import kotlin.coroutines.CoroutineContext
 
 /**
- * Unpacks FFmpeg into [natives] the first time it plays, and keeps files it has to fetch whole in [fetched]. When
- * [muted], it plays without the speakers.
+ * Unpacks FFmpeg into [natives] the first time it plays, and keeps files it has to fetch whole in [fetched]. [line]
+ * gives the sound card, or null to play films without sound. When it [loops], it starts over at the end.
  */
 class DesktopPlayer(
     private val natives: File,
     private val fetched: File,
     ui: CoroutineContext = Dispatchers.Main,
-    private val muted: Boolean = false,
+    private val line: () -> SourceDataLine? = ::speakers,
+    private val loops: Boolean = false,
 ) : Player {
     private class Shown(val still: Still, val quarterTurns: Int)
 
@@ -59,11 +52,11 @@ class DesktopPlayer(
     override var now by mutableStateOf<Playback?>(null)
         private set
 
-    override fun play(track: Track) {
+    override fun play(track: Track, at: Long) {
         stop()
-        unpackInto(natives)
+        unpackFFmpegInto(natives)
         val playback = Playback(track)
-        val playing = Engine({ bytes(track) }, if (muted) ({ null }) else ::speakers)
+        val playing = Engine({ track.source.bytes(track.name, fetched) }, line, at / 1000.0)
         engine = playing
         now = playback
         follow = scope.launch {
@@ -92,7 +85,9 @@ class DesktopPlayer(
             to.playing = false
             to.waiting = false
         }
-        if (engine.ended && to.playing) {
+        if (engine.ended && loops) {
+            engine.seek(0.0)
+        } else if (engine.ended && to.playing) {
             engine.pause(true)
             to.playing = false
             to.position = length ?: to.position
@@ -126,26 +121,6 @@ class DesktopPlayer(
         shown = null
     }
 
-    private fun bytes(track: Track): Bytes = when (val source = track.source) {
-        is Source.Here -> DiskBytes(fileOf(source.file))
-
-        is Source.There -> if (source.streams) {
-            RemoteBytes(source.url) { authFor(source) }
-        } else {
-            val file = openedFile(fetched, source.url, track.name)
-            if (!file.exists()) download(source.url, authFor(source), file)
-            DiskBytes(file)
-        }
-    }
-
-    private fun authFor(source: Source.There): String? = try {
-        runBlocking { source.auth() }
-    } catch (e: ApiException) {
-        throw IOException(e.message, e)
-    }
-
-    private fun fileOf(file: LocalFile): File = (file as? JFile)?.file ?: throw IOException("Can't read ${file.name}")
-
     @Composable
     override fun Picture(modifier: Modifier) {
         Canvas(modifier) {
@@ -172,11 +147,5 @@ class DesktopPlayer(
 
         /** Pictures no longer shown that a frame being drawn may still use. */
         const val KEPT = 3
-
-        /** Tells FFmpeg's loader where to go, and to leave freeing memory to the engine. */
-        fun unpackInto(dir: File) {
-            val set = mapOf("cachedir" to dir.path, "cachedir.nosubdir" to "true", "maxPhysicalBytes" to "0", "nopointergc" to "true")
-            set.forEach { (key, value) -> System.setProperty("org.bytedeco.javacpp.$key", value) }
-        }
     }
 }

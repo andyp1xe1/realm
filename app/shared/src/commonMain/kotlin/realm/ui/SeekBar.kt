@@ -1,6 +1,8 @@
-// The bar that shows how far something has played, and moves it on.
+// How far something has played, over how loud it is where that's known, and moving it on.
 package realm.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -25,6 +27,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -56,17 +60,17 @@ internal fun Player.skip(ms: Long) {
 }
 
 /**
- * How far [playback] has got; a tap, a drag or the arrow keys move it through [player]. Bare and still without a playback.
- * With [ticks], it's a row of short strokes, as on a voice note, instead of a line.
+ * How far [playback] has got; a tap, a drag or the arrow keys move it through [player]. It's drawn as the sound's
+ * [loudness], from [realm.waveform], and as a line without one. Still without a playback.
  */
 @Composable
 internal fun SeekBar(
     playback: Playback?,
     player: Player?,
     modifier: Modifier = Modifier,
-    height: Dp = 24.dp,
-    track: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-    ticks: Boolean = false,
+    loudness: List<Float>? = null,
+    height: Dp = 28.dp,
+    track: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
 ) {
     val duration = playback?.duration?.takeIf { playback.error == null && player != null }
     val length by rememberUpdatedState(duration)
@@ -76,6 +80,7 @@ internal fun SeekBar(
     val focused by source.collectIsFocusedAsState()
     val fraction = dragged ?: playback?.fraction ?: 0f
     val color = MaterialTheme.colorScheme.primary
+    val risen by animateFloatAsState(if (loudness != null) 1f else 0f, tween(ARRIVE_MILLIS))
     fun seekTo(f: Float) {
         length?.let { player?.seek((it * f).toLong()) }
     }
@@ -98,7 +103,7 @@ internal fun SeekBar(
             .focusable(interactionSource = source)
             .semantics {
                 contentDescription = "Position"
-                stateDescription = "${clockTime(playback.position)} of ${clockTime(duration)}"
+                stateDescription = clockTime(playback.position)
                 progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                 setProgress {
                     seekTo(it.coerceIn(0f, 1f))
@@ -129,27 +134,38 @@ internal fun SeekBar(
             }
     }
 
+    val held = hovered || focused || dragged != null
     Canvas(modifier.then(control).fillMaxWidth().height(height)) {
-        val thick = if (hovered || dragged != null) 6.dp.toPx() else 4.dp.toPx()
-        val top = (size.height - thick) / 2
         val x = size.width * fraction
-        if (ticks) {
-            val w = 3.dp.toPx()
-            val step = 6.dp.toPx()
-            val h = size.height * 0.6f
-            for (i in 0 until ((size.width + step - w) / step).toInt()) {
-                val on = duration != null && i * step + w / 2 <= x
-                drawRoundRect(if (on) color else track, Offset(i * step, (size.height - h) / 2), Size(w, h), CornerRadius(w / 2))
-            }
-            if (focused) drawCircle(color, 7.dp.toPx(), Offset(x, size.height / 2))
-            return@Canvas
+        if (loudness != null) {
+            wave(loudness, risen, track)
+            clipRect(right = x) { wave(loudness, risen, color) }
+            if (held) drawRoundRect(color, Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height), CornerRadius(1.dp.toPx()))
+        } else {
+            line(size.width, track)
+            if (duration == null) return@Canvas
+            line(x, color)
+            val radius = (if (held) 7.dp else 5.dp).toPx()
+            drawCircle(color, radius, Offset(x.coerceIn(radius, maxOf(radius, size.width - radius)), size.height / 2))
         }
-        drawRoundRect(track, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
-        if (duration == null) return@Canvas
-        drawRoundRect(color, Offset(0f, top), Size(x, thick), CornerRadius(thick / 2))
-        val radius = if (focused || hovered || dragged != null) 7.dp.toPx() else 5.dp.toPx()
-        val center = Offset(x.coerceIn(radius, maxOf(radius, size.width - radius)), size.height / 2)
-        if (focused) drawCircle(color.copy(alpha = 0.3f), radius * 1.7f, center)
-        drawCircle(color, radius, center)
+    }
+}
+
+private fun DrawScope.line(width: Float, color: Color) {
+    val thick = 3.dp.toPx()
+    drawRoundRect(color, Offset(0f, (size.height - thick) / 2), Size(width, thick), CornerRadius(thick / 2))
+}
+
+/** [loudness] as strokes across the whole width, each as tall as what it stands for is loud, [risen] from 0 to 1. */
+private fun DrawScope.wave(loudness: List<Float>, risen: Float, color: Color) {
+    val w = 3.dp.toPx()
+    val count = ((size.width + 2.dp.toPx()) / 5.dp.toPx()).toInt().coerceAtLeast(1)
+    val step = if (count > 1) (size.width - w) / (count - 1) else 0f
+    for (i in 0 until count) {
+        val from = i * loudness.size / count
+        val to = maxOf(from + 1, (i + 1) * loudness.size / count)
+        val loud = loudness.subList(from, to).average().toFloat()
+        val h = w + (size.height - w) * loud * risen
+        drawRoundRect(color, Offset(i * step, (size.height - h) / 2), Size(w, h), CornerRadius(w / 2))
     }
 }

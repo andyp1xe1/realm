@@ -44,13 +44,13 @@ class Playback(val track: Track) {
     val fraction: Float get() = duration?.takeIf { it > 0 }?.let { (position.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
 }
 
-/** The device's one player, so one thing plays at a time. Call it on the UI thread. */
+/** Plays one thing at a time. Call it on the UI thread. */
 interface Player {
     /** What it plays or is paused on, as Compose state; null when it's stopped. */
     val now: Playback?
 
-    /** Plays [track] from its start, in place of whatever was playing. */
-    fun play(track: Track)
+    /** Plays [track] from [at] milliseconds in, in place of whatever was playing. */
+    fun play(track: Track, at: Long = 0)
 
     /** Goes on from where it was paused, or from the start once it has ended. */
     fun resume()

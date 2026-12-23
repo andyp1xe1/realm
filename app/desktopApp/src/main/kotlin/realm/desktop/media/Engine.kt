@@ -36,7 +36,8 @@ internal class Facts(val seconds: Double?, val film: Boolean, val quarterTurns: 
  * Plays what [open] gives, from its start, until it's closed. Its functions return at once, on any thread.
  * [line] gives the sound card, or null when there's none.
  */
-internal class Engine(private val open: () -> Bytes, private val line: () -> SourceDataLine? = ::speakers) : AutoCloseable {
+internal class Engine(private val open: () -> Bytes, private val line: () -> SourceDataLine? = ::speakers, from: Double = 0.0) :
+    AutoCloseable {
     @Volatile var facts: Facts? = null
         private set
 
@@ -54,7 +55,7 @@ internal class Engine(private val open: () -> Bytes, private val line: () -> Sou
     private val lock = Object()
     private var paused = false
     private var closed = false
-    private var seekTo: Double? = null
+    private var seekTo: Double? = from.takeIf { it > 0 }
     private var landing: Double? = null
     private var readAll = false
     private val sound = Packets()
@@ -124,7 +125,7 @@ internal class Engine(private val open: () -> Bytes, private val line: () -> Sou
         } catch (e: IOException) {
             fail(e.message ?: "Can't read the file")
         } catch (e: LinkageError) {
-            fail("This computer is missing what the app needs to play files")
+            fail("Can't play this here")
         }
     }
 

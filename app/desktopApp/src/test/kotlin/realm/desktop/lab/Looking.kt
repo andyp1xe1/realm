@@ -83,7 +83,7 @@ internal fun Stage.look() = Look(
     }.filter { it.isNotEmpty() },
 )
 
-private val clock = Regex("""\d{1,2}:\d{2}\s?[AP]M""")
+private val clock = Regex("""\d{1,2}:\d{2}[\s\u202F]?[AP]M""")
 
 /** Every use of every node on top, in reading order, one for each of several alike. */
 internal fun Stage.controls(): List<Pair<Control, SemanticsNode>> {

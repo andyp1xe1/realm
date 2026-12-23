@@ -1,71 +1,26 @@
 package realm.desktop.media
 
 import com.sun.net.httpserver.HttpServer
-import java.lang.reflect.Proxy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import realm.FileType
+import realm.Source
+import realm.desktop.decodeImage
+import java.io.IOException
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
-import javax.sound.sampled.SourceDataLine
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-
-/** A sound card that plays in real time into a list. */
-private class Card {
-    private val room = 48_000
-    private var buffered = 0.0
-    private var since = System.nanoTime()
-    private var running = false
-    var bytes = 0
-        private set
-    var loudest = 0
-        private set
-
-    private fun settle() {
-        val now = System.nanoTime()
-        if (running) buffered = max(0.0, buffered - (now - since) / 1e9 * Resampler.RATE * Resampler.FRAME_BYTES)
-        since = now
-    }
-
-    @Synchronized
-    private fun call(name: String, args: Array<Any?>?): Any? {
-        settle()
-        return when (name) {
-            "start" -> running = true
-
-            "stop" -> running = false
-
-            "flush" -> buffered = 0.0
-
-            "isRunning", "isActive" -> running
-
-            "getBufferSize" -> room
-
-            "available" -> room - buffered.toInt()
-
-            "write" -> {
-                val (data, from, length) = args!!
-                data as ByteArray
-                for (i in from as Int until from + (length as Int) step 2) {
-                    loudest = max(loudest, abs((data[i].toInt() and 0xff) or (data[i + 1].toInt() shl 8)))
-                }
-                buffered += length
-                bytes += length
-                length
-            }
-
-            else -> null
-        }
-    }
-
-    val line = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SourceDataLine::class.java)) { _, m, args ->
-        call(m.name, args)
-    } as SourceDataLine
-}
 
 class EngineTest {
     private val asked = CopyOnWriteArrayList<Pair<String?, String?>>()
@@ -169,5 +124,48 @@ class EngineTest {
         val e = play("voice.m4a", auth = null)
         until("refused") { e.problem != null }
         assertEquals("link expired", e.problem)
+    }
+
+    private fun look(name: String, type: FileType, auth: String? = "Bearer t") = runBlocking {
+        val natives = Files.createTempDirectory("natives").toFile()
+        lookInside(Source.There("http://127.0.0.1:${server.address.port}/$name", streams = true) { auth }, type, loudness = true, natives)
+            .also { natives.deleteRecursively() }
+    }
+
+    @Test
+    fun aLookInsideASoundFindsItsLengthAndHowLoudItIs() {
+        val found = look("voice.m4a", FileType.Sound)
+        assertEquals(2_000.0, assertNotNull(found.millis).toDouble(), 100.0)
+        assertTrue(assertNotNull(found.loudness).average() > 0.8, "a steady tone is as loud all along: ${found.loudness}")
+        assertEquals(null, found.frame)
+    }
+
+    @Test
+    fun aLookInsideAFilmFindsAPictureTheWayUpItWasHeld() {
+        val found = look("turned.mp4", FileType.Film)
+        assertEquals(9 / 16f, assertNotNull(found.ratio), 0.02f)
+        val picture = assertNotNull(decodeImage(assertNotNull(found.frame), 640))
+        assertTrue(picture.height > picture.width)
+    }
+
+    @Test
+    fun looksAtOnceDontReadEachOthersFiles() = runBlocking {
+        val natives = Files.createTempDirectory("natives").toFile()
+        fun source(name: String) = Source.There("http://127.0.0.1:${server.address.port}/$name", streams = true) { "Bearer t" }
+        val mixed = (1..300).map { i ->
+            async(Dispatchers.IO) {
+                val film = i % 2 == 0
+                val found =
+                    lookInside(source(if (film) "turned.mp4" else "voice.m4a"), if (film) FileType.Film else FileType.Sound, true, natives)
+                if (film) found.frame == null else (found.loudness?.average() ?: 0.0) < 0.8
+            }
+        }.awaitAll().count { it }
+        natives.deleteRecursively()
+        assertEquals(0, mixed, "of 300 looks")
+    }
+
+    @Test
+    fun aFileThatCantBeReachedIsNotTakenForAnEmptyOne() {
+        assertFailsWith<IOException> { look("voice.m4a", FileType.Sound, auth = null) }
     }
 }

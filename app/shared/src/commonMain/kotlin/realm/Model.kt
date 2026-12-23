@@ -346,7 +346,10 @@ class Model(
                     }
                 }
                 if (p.file != null && item.kind == "image") seedImage(item, p.file)
-                p.file?.let(attachments::finished)
+                p.file?.let {
+                    platform.insides.landed(it, item.id)
+                    attachments.finished(it)
+                }
                 landedAs[item.id] = Row.Sending(p).key
                 Snapshot.withMutableSnapshot {
                     pending.remove(p)
