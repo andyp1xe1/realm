@@ -13,6 +13,16 @@ Agent skills live in `.agents/skills/`. `.claude/skills` links there.
 - Write comments only as short docs on public API and as one description at the top of each module.
 - Write commit messages that say what changed for someone using realm: "Log in with Cloudflare from the app", not "Add CloudflareSession bearer to Api".
 
+## Try every install and update
+
+The lab is the real app on stand-ins for Cloudflare, GitHub, the browser and this device, with the real worker on Node behind it. Nothing in it reaches the network or your own accounts. Run it from `app/`, inside `nix-shell`:
+
+- `./gradlew :desktopApp:lab` opens the app with the scenarios beside it: a new person, updates out for the app, the worker or both, failures, and more. Pick one to start the app afresh in that state. The panel is also the browser the app sends you to, and has switches to break things and put them right. `--args=both` opens one scenario.
+- `./gradlew :desktopApp:labSheets` walks every scenario to its end and draws each as a contact sheet in `desktopApp/build/lab/`. It fails when one gets stuck. `--args=wide` draws them as wide as a desktop window.
+- `./gradlew :desktopApp:labCrawl` tries every control on every screen the scenarios reach, and prints what each did. It fails when one does nothing, or a dialog can't be left. `--args='both offline'` walks or crawls only those.
+
+Scenarios are in `desktopApp/src/test/kotlin/realm/desktop/lab/Scenarios.kt`. Add one for each new state the app can be in.
+
 ## Release
 
 The app and the worker have their own versions, and each is released only when it changes:

@@ -8,7 +8,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Density
@@ -19,6 +18,7 @@ import realm.Home
 import realm.LocalFile
 import realm.Model
 import realm.Platform
+import realm.Player
 import realm.Prefs
 import realm.Recording
 import realm.Updater
@@ -40,7 +40,7 @@ internal class MapPrefs(val map: MutableMap<String, String> = mutableMapOf()) : 
 }
 
 /** A platform with [prefs] to start from, and [cached], the cache a run before kept, as [kept] and [stored] give them. */
-internal class FakePlatform(
+internal open class FakePlatform(
     vararg prefs: Pair<String, String>,
     cached: Map<String, String> = emptyMap(),
     override val updater: Updater? = null,
@@ -63,7 +63,12 @@ internal class FakePlatform(
     override fun clipboardFiles() = emptyList<LocalFile>()
     override fun copyText(text: String) {}
     override suspend fun save(url: String, auth: String?, name: String) = ""
-    override suspend fun open(url: String, auth: String?, name: String) {}
+    override suspend fun open(url: String, auth: String?, name: String, mime: String?, progress: (Float) -> Unit) {}
+    override suspend fun open(file: LocalFile) {}
+    override val player: Player by lazy { DesktopPlayer(File(out, "ffmpeg"), File(out, "fetched"), Ui, muted = true) }
+
+    @Composable
+    override fun FullScreen(wide: Boolean) = Unit
 
     /** Consents at once, as if the user had clicked through Cloudflare's screen. */
     override suspend fun authorize(url: String, port: Int, path: String) =
@@ -79,21 +84,21 @@ internal class FakeFile(override val name: String, override val size: Long, over
     override fun reader(): ByteReader = error("preview")
 }
 
-internal class FakeRecording : Recording {
+internal class FakeRecording(private val recorded: LocalFile? = null) : Recording {
     private val t0 = System.nanoTime()
     override fun level(): Float {
         val t = (System.nanoTime() - t0) / 1e9
         // Speech-ish: syllable bursts with pauses.
         return (abs(sin(t * 7)) * (0.35 + 0.65 * abs(sin(t * 1.3))) * (0.8 + 0.2 * Math.random())).toFloat()
     }
-    override suspend fun stop(): LocalFile? = null
+    override suspend fun stop(): LocalFile? = recorded
     override fun cancel() {}
 }
 
 internal lateinit var out: File
 
 internal fun shot(name: String, wDp: Int, hDp: Int, dark: Boolean = true, realtimeMs: Long = 0, content: @Composable () -> Unit) {
-    val scene = ImageComposeScene(wDp * 2, hDp * 2, Density(2f)) {
+    val scene = offscreen(wDp * 2, hDp * 2, Density(2f)) {
         RealmTheme(dark) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() } }
     }
     for (f in 0..30) scene.renderOnUi(f * 16_000_000L)

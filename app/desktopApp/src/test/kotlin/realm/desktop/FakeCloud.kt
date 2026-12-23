@@ -24,14 +24,14 @@ import realm.reshaped
 /**
  * Jo's Cloudflare account as [Recorded], and everything deploying talks to. [worker] is what the realm worker
  * answers its owner, null while there's none, and with none the account has no realm worker, bucket or
- * database; deploying makes it release v0.1.0. [r2] off answers buckets as R2 does when it's not turned on.
+ * database; deploying makes it release [build]. [r2] off answers buckets as R2 does when it's not turned on.
  * notes.jo.dev has an A record in the way until it's deleted. With [accounts] 3, the login also has Studio's
  * two accounts, a2 and a3, neither with realm. [databases] other D1 databases are on each account; [subdomain]
  * is Jo's workers.dev subdomain, null for none; the upload fails while [uploadFails].
  */
 internal class FakeCloud(
     var worker: String? = null,
-    val r2: Boolean = true,
+    var r2: Boolean = true,
     val accounts: Int = 1,
     var release: Int = Api.VERSION,
     val databases: Int = 0,
@@ -39,6 +39,8 @@ internal class FakeCloud(
     var uploadFails: Boolean = false,
     /** How much longer than usual each read takes, as on a slow network. */
     var slowness: Long = 0,
+    /** The release tag deploying makes the worker say it runs. */
+    var build: String = "v0.1.0",
 ) {
     private var record = true
     private var workersDev = true
@@ -138,16 +140,17 @@ internal class FakeCloud(
                 if (uploadFails) {
                     cfError(HttpStatusCode.InternalServerError, 10021, "Uploading the script failed. Try again in a minute.")
                 } else {
-                    worker = """{"version":$release,"scope":"owner","build":"v0.1.0"}"""
+                    worker = """{"version":$release,"scope":"owner","build":"$build"}"""
                     cf("""{"id":"realm"}""")
                 }
 
             route == "PUT cf/accounts/a1/workers/domains" -> {
                 hostname = Regex(""""hostname":"([^"]+)"""").find(seen.text)!!.groupValues[1]
-                if (record) {
+                val zone = if (hostname.endsWith("jo.dev")) "z1" else "z2"
+                if (record && zone == "z1") {
                     cfError(HttpStatusCode.Conflict, 100117, "Hostname already has DNS records")
                 } else {
-                    val d = """{"id":"d-$hostname","hostname":"$hostname","zone_id":"z1","service":"realm"}"""
+                    val d = """{"id":"d-$hostname","hostname":"$hostname","zone_id":"$zone","service":"realm"}"""
                     domains += d
                     cf(d)
                 }

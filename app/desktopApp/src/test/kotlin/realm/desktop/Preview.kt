@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -24,6 +23,7 @@ import realm.Home
 import realm.Item
 import realm.Model
 import realm.Pending
+import realm.Take
 import realm.jvm.JFile
 import realm.ui.Composer
 import realm.ui.Feed
@@ -76,7 +76,7 @@ private fun model(): Model {
 /** Frames from the feed zooming out into the tab overview (zoom-N, about N×16ms in; zoom-0 is before), then back (unzoom-N). */
 private fun zoom(h: Home) {
     h.open(h.spaces.first())
-    val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
         RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Tabs(h) } }
     }
     var t = 0L
@@ -105,7 +105,7 @@ private fun zoom(h: Home) {
 private fun modes() {
     for (which in listOf("mic", "expand")) {
         val m = model().apply { pending.clear() }
-        val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+        val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
             RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { FeedPage(m, "Main", 7) } }
         }
         var t = 0L
@@ -152,7 +152,7 @@ private fun arrive() {
         pending.clear()
         items.clear()
     }
-    val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
         RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen(m) } }
     }
     var t = 0L
@@ -209,7 +209,7 @@ private fun create() {
         start()
     }
     val h = Home(FakePlatform("server" to "http://127.0.0.1:${server.address.port}", "token" to "t"), CoroutineScope(Ui))
-    val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
         RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Tabs(h) } }
     }
     var t = 0L
@@ -340,13 +340,13 @@ fun main(args: Array<String>) {
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.padding(8.dp),
             ) {
-                RecordingPanel(FakeRecording(), onCancel = {}, onSend = {})
+                RecordingPanel(Take(FakeRecording()), onCancel = {}, onReview = {}, onSend = {})
             }
         }
     }
     // Hovered: the pointer over the stacked pill, and over the already fanned-out one.
     for ((name, expanded) in listOf("agents-hover" to false, "agents-hover-expanded" to true)) {
-        val scene = ImageComposeScene(200 * 2, 50 * 2, Density(2f)) {
+        val scene = offscreen(200 * 2, 50 * 2, Density(2f)) {
             RealmTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Box(Modifier.padding(8.dp)) { ShareButton(onClick = {}, expanded = expanded) }
@@ -447,6 +447,7 @@ fun main(args: Array<String>) {
         },
     )
     sending()
+    viewing()
     modes()
     selfUpdating()
     kotlin.system.exitProcess(0)
