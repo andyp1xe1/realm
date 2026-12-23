@@ -18,12 +18,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Visibility
@@ -148,18 +149,18 @@ private fun ShareForm(model: Model, item: Item?) = Column {
                 busy = false
             }
         },
-        enabled = !busy,
+        enabled = !busy && !copied.showing,
         modifier = Modifier.fillMaxWidth().height(ControlHeight),
         shape = MaterialTheme.shapes.small,
-    ) { CopyLabel(copied.showing) }
+    ) { CopyLabel(copied.showing, "Create link", Icons.Outlined.AddLink) }
     ShareProblem(model.shares.problem)
 }
 
 @Composable
-private fun CopyLabel(copied: Boolean) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.Link, null, Modifier.size(18.dp))
+private fun CopyLabel(copied: Boolean, label: String, icon: ImageVector) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(if (copied) Icons.Outlined.Check else icon, null, Modifier.size(18.dp))
     Spacer(Modifier.width(8.dp))
-    Text(if (copied) "Copied" else "Copy link", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    Text(if (copied) "Copied" else label, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -250,7 +251,7 @@ private fun PassOn(model: Model, by: Space.Shared?, title: String?, onClose: () 
         },
         modifier = Modifier.fillMaxWidth().height(ControlHeight),
         shape = MaterialTheme.shapes.small,
-    ) { CopyLabel(copied.showing) }
+    ) { CopyLabel(copied.showing, "Copy link", Icons.Outlined.ContentCopy) }
     if (info != null) {
         Text(
             "${Access.of(link.scope).label} · ${link.lasts(now)}",
