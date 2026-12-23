@@ -91,7 +91,10 @@ data class Link(
     @SerialName("max_uses") val maxUses: Long? = null,
     val uses: Long = 0,
     val url: String,
-)
+) {
+    /** Whether it still opens at [now], in epoch milliseconds: before it expires and with uses left. */
+    fun works(now: Long): Boolean = (expires == null || expires > now) && (maxUses == null || uses < maxUses)
+}
 
 @Serializable
 private data class Links(val links: List<Link>)

@@ -49,7 +49,8 @@ sealed interface Row {
 
 /**
  * One realm's feed, through [api]. Without [loadImages], images download only when asked, as every
- * download spends a link's use. With [cache], it starts from the first page kept last time.
+ * download spends a link's use. With [cache], it starts from the first page kept last time. [arrivedBy] is the
+ * share link it's seen through, when it's someone else's.
  */
 class Model(
     val platform: Platform,
@@ -58,6 +59,7 @@ class Model(
     private val loadImages: Boolean = true,
     private val cache: FeedCache? = null,
     private val bitmaps: Bitmaps = Bitmaps(platform),
+    private val arrivedBy: () -> Space.Shared? = { null },
 ) {
     private val kept = cache?.first()
 
@@ -73,8 +75,12 @@ class Model(
     /** Text from outside for the composer to pick up. */
     var incomingText by mutableStateOf<String?>(null)
 
-    /** The realm's active share links, for the owner. */
-    val links = Fetched<List<Link>>(scope, "Looking at the share links") { message = it }
+    /** The realm's share links, for the owner. */
+    val shares = ShareLinks(scope, api) { id -> items.firstOrNull { it.id == id } }
+    val links get() = shares.links
+
+    /** The share link this feed is seen through; null for the owner. */
+    val shared: Space.Shared? get() = arrivedBy()
 
     var query by mutableStateOf("")
     var filter by mutableStateOf(Filter.All)
@@ -90,8 +96,11 @@ class Model(
     /** The search field is open; it stays open through the overview. */
     var searching by mutableStateOf(false)
 
-    /** The share sheet is up. */
+    /** The share sheet is up, for the whole realm. */
     var sharing by mutableStateOf(false)
+
+    /** The item the share sheet is up for. */
+    var sharingItem by mutableStateOf<Item?>(null)
 
     /** False when connected through a drop-only share link. */
     var canRead by mutableStateOf(true)
@@ -133,6 +142,9 @@ class Model(
     fun firstShown(key: String): Boolean = shown.add(key)
 
     val isOwner get() = api.isOwner
+
+    /** Whether what's here can be edited and deleted, as far as is known. */
+    val canChange get() = isOwner || shared?.info?.let { Access.of(it.scope) == Access.Edit } ?: true
 
     /**
      * Asks for the first page again, in place; only a page that differs is shown and kept. The same ask under
@@ -336,6 +348,7 @@ class Model(
         scope.launch {
             try {
                 api.delete(item.id)
+                shares.deleted(item.id)
                 keep()
             } catch (e: Exception) {
                 if (i >= 0) items.add(minOf(i, items.size), item)
@@ -348,18 +361,6 @@ class Model(
         item.text?.let {
             platform.copyText(it)
             message = "Copied"
-        }
-    }
-
-    fun shareLink(item: Item, ttlSeconds: Long?) {
-        scope.launch {
-            try {
-                val link = api.createLink("read", listOf(item.id), ttlSeconds)
-                platform.copyText(link.url)
-                message = "Link copied" + (ttlSeconds?.let { " · expires in ${ttlLabel(it)}" } ?: "")
-            } catch (e: Exception) {
-                fail(e)
-            }
         }
     }
 
@@ -388,27 +389,6 @@ class Model(
     fun image(id: String): ImageBitmap? = bitmaps[api.cacheKey(id), Bitmaps.FULL]
 
     suspend fun loadImage(item: Item) = bitmaps.load(api, item, Bitmaps.FULL, download = loadImages)
-
-    fun loadLinks() = links.refresh { api.links() }
-
-    suspend fun createLink(scope: String, ttlSeconds: Long?, label: String?): Link? = try {
-        api.createLink(scope, ttlSeconds = ttlSeconds, label = label).also { l -> links.update { listOf(l) + it } }
-    } catch (e: Exception) {
-        fail(e)
-        null
-    }
-
-    fun revoke(link: Link) {
-        links.update { it - link }
-        scope.launch {
-            try {
-                api.revoke(link.token)
-            } catch (e: Exception) {
-                fail(e)
-                loadLinks()
-            }
-        }
-    }
 
     private fun fail(e: Exception) {
         message = e.message ?: "Something went wrong"

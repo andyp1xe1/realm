@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import realm.Access
 import realm.Home
 import realm.Incoming
 import realm.Item
@@ -305,11 +306,9 @@ private fun details(home: Home, space: Space): String = when (space) {
     is Space.Shared -> space.error ?: space.info.let { info ->
         when {
             info == null -> "Shared"
-            info.items == 1 -> "Shared · 1 file"
+            info.items == 1 -> "Shared · 1 item"
             info.items != null -> "Shared · ${info.items} items"
-            info.scope == "drop" -> "Shared · add only"
-            info.scope == "read" -> "Shared · read only"
-            else -> "Shared"
+            else -> "Shared · ${Access.of(info.scope).label.lowercase()}"
         }
     }
 }

@@ -169,7 +169,7 @@ fun Tabs(home: Home, modifier: Modifier = Modifier) {
 @Composable
 fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
     NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = model.searching) { model.closeSearch() }
-    LaunchedEffect(model) { if (model.isOwner) model.loadLinks() }
+    LaunchedEffect(model) { if (model.isOwner) model.shares.refresh() }
     LaunchedEffect(model.query, model.filter) {
         if (model.query.isNotEmpty()) delay(250)
         model.refresh()
@@ -235,6 +235,7 @@ fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
     }
 
     if (model.sharing) ShareDialog(model, title) { model.sharing = false }
+    model.sharingItem?.let { ShareDialog(model, title, item = it) { model.sharingItem = null } }
 }
 
 @Composable

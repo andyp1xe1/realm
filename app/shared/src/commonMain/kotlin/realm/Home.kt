@@ -250,7 +250,9 @@ class Home(val platform: Platform, private val scope: CoroutineScope, private va
 
     /** [space]'s feed, starting from its first page as kept last time. */
     fun modelOf(space: Space): Model = models.getOrPut(space.key) {
-        Model(platform, scopeOf(space), space.api, loadImages = !space.limited, FeedCache(platform.cache, space.key), bitmaps)
+        Model(platform, scopeOf(space), space.api, loadImages = !space.limited, FeedCache(platform.cache, space.key), bitmaps) {
+            shared.firstOrNull { it.key == space.key }
+        }
     }
 
     internal fun sessionFor(owner: Connection.ByCloudflare): CloudflareSession =

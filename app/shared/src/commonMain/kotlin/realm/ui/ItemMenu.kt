@@ -14,7 +14,6 @@ import realm.Model
 
 @Composable
 internal fun ItemMenu(item: Item, model: Model, open: Boolean, onDismiss: () -> Unit, onView: () -> Unit) {
-    var linkStep by remember(open) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     DropdownMenu(open, onDismiss, shape = MaterialTheme.shapes.small, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
         fun act(f: () -> Unit) = {
@@ -22,24 +21,25 @@ internal fun ItemMenu(item: Item, model: Model, open: Boolean, onDismiss: () -> 
             onDismiss()
         }
         val isFile = item.name != null
-        if (linkStep) {
-            Ttl.entries.forEach { ttl ->
-                DropdownMenuItem(text = { Text(ttl.label) }, onClick = act { model.shareLink(item, ttl.seconds) })
+        if (isFile) {
+            DropdownMenuItem(text = { Text("Open") }, onClick = act { model.open(item) })
+            DropdownMenuItem(text = { Text("Save") }, onClick = act { model.save(item) })
+        }
+        val text = item.text
+        if (!text.isNullOrEmpty()) {
+            DropdownMenuItem(text = { Text(if (isFile) "Copy caption" else "Copy") }, onClick = act { model.copy(item) })
+            if (!isFile && (text.length > 800 || text.count { it == '\n' } > 20)) {
+                DropdownMenuItem(text = { Text("View all") }, onClick = act(onView))
             }
-        } else {
-            if (isFile) {
-                DropdownMenuItem(text = { Text("Open") }, onClick = act { model.open(item) })
-                DropdownMenuItem(text = { Text("Save") }, onClick = act { model.save(item) })
-            }
-            val text = item.text
-            if (!text.isNullOrEmpty()) {
-                DropdownMenuItem(text = { Text(if (isFile) "Copy caption" else "Copy") }, onClick = act { model.copy(item) })
-                if (!isFile && (text.length > 800 || text.count { it == '\n' } > 20)) {
-                    DropdownMenuItem(text = { Text("View all") }, onClick = act(onView))
-                }
-            }
+        }
+        if (model.isOwner) {
+            DropdownMenuItem(
+                text = { Text(if (model.shares.linkTo(item, now()) == null) "Share" else "Manage share link") },
+                onClick = act { model.sharingItem = item },
+            )
+        }
+        if (model.canChange) {
             DropdownMenuItem(text = { Text(if (isFile) "Edit caption" else "Edit") }, onClick = act { model.editing = item })
-            if (model.isOwner) DropdownMenuItem(text = { Text("Share link…") }, onClick = { linkStep = true })
             DropdownMenuItem(
                 text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                 onClick = act { deleting = true },
@@ -55,13 +55,4 @@ internal fun ItemMenu(item: Item, model: Model, open: Boolean, onDismiss: () -> 
             onConfirm = { model.delete(item) },
         )
     }
-}
-
-/** How long a share link works; [seconds] is null for ever. */
-enum class Ttl(val label: String, val seconds: Long?) {
-    Hour("1 hour", 3600L),
-    Day("1 day", 86_400L),
-    Week("7 days", 604_800L),
-    Month("30 days", 2_592_000L),
-    Forever("Forever", null),
 }
