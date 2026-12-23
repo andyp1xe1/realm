@@ -328,6 +328,13 @@ class Home(val platform: Platform, private val scope: CoroutineScope, private va
         }
     }
 
+    /** Looks for newer releases of the app and the server, unless that was done in the last day. */
+    fun lookForUpdates() {
+        if (releases.fresh) return
+        appUpdates.refresh()
+        (phase as? Phase.SignedIn)?.let { serverSettings.lookAt(it, known = null, force = false) }
+    }
+
     private fun fetchAhead(p: Phase.SignedIn?, known: Info?, force: Boolean) {
         p?.let { serverSettings.lookAt(it, known, force) }
         refreshing?.cancel()

@@ -12,6 +12,29 @@ import androidx.compose.runtime.setValue
 class Updating internal constructor(private val home: Home, prefs: Prefs) {
     private val kept = Remembered(prefs, "updating", UpdateAsked.serializer())
     private var underway by mutableStateOf(kept.get())
+    private val keptPutOff = Remembered(prefs, "update-later", UpdatePutOff.serializer())
+    private var putOff by mutableStateOf<UpdateNews?>(keptPutOff.get()?.let { UpdateNews.Out(it.app, it.server) })
+
+    /** An update to tell about: out, or installed and not run yet; null while one is under way, or once it's put off. */
+    val news: UpdateNews?
+        get() {
+            val work = home.appUpdates.state
+            val d = due
+            val now = when {
+                work is SelfUpdate.Ready -> UpdateNews.Installed(work.tag)
+                work is SelfUpdate.Work || asked || home.cloudflare.login != null -> null
+                d.app != null || d.server != null -> UpdateNews.Out(d.app, d.server)
+                else -> null
+            }
+            return now?.takeUnless { it.coveredBy(putOff) }
+        }
+
+    /** Says no more of [news] until a newer release is out; settings still offers it. */
+    fun putOff() {
+        val n = news ?: return
+        putOff = n
+        if (n is UpdateNews.Out) keptPutOff.set(UpdatePutOff(n.app, n.server))
+    }
 
     /** Whether an update was asked for and isn't done. */
     val asked: Boolean get() = underway != null
@@ -101,6 +124,22 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
  * why the server can't be, when it's behind but this app can't update it.
  */
 data class Due(val app: Semver?, val server: Semver?, val held: String?)
+
+/** What's worth telling about updates without being asked. */
+sealed interface UpdateNews {
+    /** Releases the [app] and the [server] can go to, each when there's one. */
+    data class Out(val app: Semver?, val server: Semver?) : UpdateNews
+
+    /** [app] is in place; a restart runs it. */
+    data class Installed(val app: Semver) : UpdateNews
+}
+
+private fun UpdateNews.coveredBy(earlier: UpdateNews?): Boolean = when (this) {
+    is UpdateNews.Installed -> this == earlier
+    is UpdateNews.Out -> earlier is UpdateNews.Out && app.upTo(earlier.app) && server.upTo(earlier.server)
+}
+
+private fun Semver?.upTo(other: Semver?) = this == null || (other != null && this <= other)
 
 /** What settings shows about updates. */
 sealed interface UpdatesView {

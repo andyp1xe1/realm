@@ -82,6 +82,7 @@ import realm.Home
 import realm.Login
 import realm.Model
 import realm.Platform
+import kotlin.time.Duration.Companion.minutes
 
 @Composable
 fun App(platform: Platform, modifier: Modifier = Modifier) {
@@ -110,6 +111,12 @@ fun App(platform: Platform, modifier: Modifier = Modifier) {
         }
 
         LaunchedEffect(Unit) { platform.incoming.collect(home::receive) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(LOOK_FOR_UPDATES)
+                if (platform.isForeground) home.lookForUpdates()
+            }
+        }
         if (model != null) {
             LaunchedEffect(model) {
                 while (true) {
@@ -120,6 +127,8 @@ fun App(platform: Platform, modifier: Modifier = Modifier) {
         }
     }
 }
+
+private val LOOK_FOR_UPDATES = 10.minutes
 
 /** The current realm's feed, or the tab overview, under one shared top bar. Back goes from the feed to the overview, and from there out. */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -138,6 +147,7 @@ fun Tabs(home: Home, modifier: Modifier = Modifier) {
             modifier = Modifier.widthIn(max = PageWidth),
             mark = home.settingsMark,
         )
+        UpdateCard(home, Modifier.widthIn(max = PageWidth))
         SharedTransitionLayout(Modifier.weight(1f)) {
             AnimatedContent(
                 current,
