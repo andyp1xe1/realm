@@ -24,6 +24,7 @@ import realm.Track
 import realm.desktop.media.Engine
 import realm.desktop.media.Still
 import realm.desktop.media.bytes
+import realm.desktop.media.mediaIn
 import realm.desktop.media.speakers
 import realm.desktop.media.unpackFFmpegInto
 import java.io.File
@@ -56,7 +57,7 @@ class DesktopPlayer(
         stop()
         unpackFFmpegInto(natives)
         val playback = Playback(track)
-        val playing = Engine({ track.source.bytes(track.name, fetched) }, line, at / 1000.0)
+        val playing = Engine({ track.source.bytes(track.name, fetched, mediaIn(natives)) }, line, at / 1000.0)
         engine = playing
         now = playback
         follow = scope.launch {

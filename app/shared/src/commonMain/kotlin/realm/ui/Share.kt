@@ -4,6 +4,7 @@ package realm.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -133,7 +134,7 @@ private fun ShareForm(model: Model, item: Item?) = Column {
     val copied = rememberCopied()
 
     if (item == null) {
-        Segments(Access.entries, access, { it.label }, icon = { it.icon }) { access = it }
+        Segments(Access.entries, access, { it.label }) { access = it }
         Spacer(Modifier.height(12.dp))
     }
     Segments(Ttl.entries, ttl, { it.label }, described = { it.described }) { ttl = it }
@@ -165,29 +166,24 @@ private fun CopyLabel(copied: Boolean, label: String, icon: ImageVector) = Row(v
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> Segments(
-    all: List<T>,
-    chosen: T,
-    label: (T) -> String,
-    described: (T) -> String = label,
-    icon: ((T) -> ImageVector)? = null,
-    onChoose: (T) -> Unit,
-) = SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-    all.forEachIndexed { i, it ->
-        SegmentedButton(
-            selected = it == chosen,
-            onClick = { onChoose(it) },
-            shape = SegmentedButtonDefaults.itemShape(i, all.size),
-            modifier = Modifier.height(ControlHeight),
-            colors = SegmentedButtonDefaults.colors(
-                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                inactiveContainerColor = Color.Transparent,
-            ),
-            icon = { if (icon != null) Icon(icon(it), null, Modifier.size(18.dp)) },
-        ) { Text(label(it), Modifier.semantics { contentDescription = described(it) }, maxLines = 1) }
+private fun <T> Segments(all: List<T>, chosen: T, label: (T) -> String, described: (T) -> String = label, onChoose: (T) -> Unit) =
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        all.forEachIndexed { i, it ->
+            SegmentedButton(
+                selected = it == chosen,
+                onClick = { onChoose(it) },
+                shape = SegmentedButtonDefaults.itemShape(i, all.size),
+                modifier = Modifier.height(ControlHeight),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    inactiveContainerColor = Color.Transparent,
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                icon = {},
+            ) { Text(label(it), Modifier.semantics { contentDescription = described(it) }, maxLines = 1) }
+        }
     }
-}
 
 /** A link by what tells it from the others, with [detail] under it. */
 @Composable

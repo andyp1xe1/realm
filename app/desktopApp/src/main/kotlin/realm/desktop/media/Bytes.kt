@@ -1,6 +1,7 @@
 // Reading from anywhere in a file, on disk or on the server a range at a time.
 package realm.desktop.media
 
+import realm.jvm.DiskCache
 import realm.jvm.failure
 import java.io.File
 import java.io.IOException
@@ -125,5 +126,60 @@ internal class RemoteBytes(private val url: String, private val auth: () -> Stri
 
         /** Skipping ahead this far is quicker than asking again. */
         const val NEAR = 256L * 1024
+    }
+}
+
+/** What's at [url], kept in [store] a piece at a time as it's read, and [open]ed only for the pieces that aren't there. */
+internal class KeptBytes(private val url: String, private val store: DiskCache, private val open: () -> Bytes) : Bytes {
+    private var remote: Bytes? = null
+    private var piece: Pair<Long, ByteArray>? = null
+
+    @Volatile private var closed = false
+
+    override val size: Long = store.get("$url size")?.decodeToString()?.toLongOrNull()
+        ?: remote().size.also { if (it >= 0) store.put("$url size", "$it".toByteArray()) }
+
+    @Synchronized
+    private fun remote(): Bytes {
+        if (closed) throw IOException("closed")
+        return remote ?: open().also { remote = it }
+    }
+
+    override fun read(at: Long, buf: ByteArray, len: Int): Int {
+        if (closed) throw IOException("closed")
+        if (size < 0) return remote().read(at, buf, len)
+        if (at >= size) return -1
+        val n = at / PIECE
+        val bytes = piece?.takeIf { it.first == n }?.second ?: piece(n).also { piece = n to it }
+        val from = (at - n * PIECE).toInt()
+        val count = min(len, bytes.size - from)
+        bytes.copyInto(buf, 0, from, from + count)
+        return count
+    }
+
+    private fun piece(n: Long): ByteArray {
+        val length = min(PIECE, size - n * PIECE).toInt()
+        store.get("$url $n")?.takeIf { it.size == length }?.let { return it }
+        val whole = ByteArray(length)
+        val part = ByteArray(1 shl 16)
+        var got = 0
+        while (got < length) {
+            val more = remote().read(n * PIECE + got, part, min(part.size, length - got))
+            if (more < 0) throw IOException("The server hung up")
+            part.copyInto(whole, got, 0, more)
+            got += more
+        }
+        store.put("$url $n", whole)
+        return whole
+    }
+
+    @Synchronized
+    override fun close() {
+        closed = true
+        remote?.close()
+    }
+
+    private companion object {
+        const val PIECE = 512L * 1024
     }
 }

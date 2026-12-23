@@ -12,6 +12,7 @@ import realm.ApiException
 import realm.FileType
 import realm.Inside
 import realm.Source
+import realm.jvm.DiskCache
 import realm.jvm.JFile
 import realm.jvm.download
 import realm.jvm.openedFile
@@ -29,18 +30,24 @@ internal fun unpackFFmpegInto(dir: File) {
     set.forEach { (key, value) -> System.setProperty("org.bytedeco.javacpp.$key", value) }
 }
 
-/** This source's bytes; one that can't be streamed is kept in [fetched] first, as [name]. Blocking. */
-internal fun Source.bytes(name: String, fetched: File): Bytes = when (this) {
+/** This source's bytes; what's streamed is kept in [kept], and one that can't be is put whole in [fetched] first, as [name]. Blocking. */
+internal fun Source.bytes(name: String, fetched: File, kept: File): Bytes = when (this) {
     is Source.Here -> (file as? JFile)?.let { DiskBytes(it.file) } ?: MemoryBytes(file.reader().use { it.readAll(MOST_IN_MEMORY) })
 
     is Source.There -> if (streams) {
-        RemoteBytes(url) { header() }
+        KeptBytes(url, DiskCache(kept, MEDIA_KEPT)) { RemoteBytes(url) { header() } }
     } else {
         val whole = openedFile(fetched, url, name)
         if (!whole.exists()) download(url, header(), whole)
         DiskBytes(whole)
     }
 }
+
+/** The most sound and film kept on disk, the least recently played going first. */
+private const val MEDIA_KEPT = 500L * 1024 * 1024
+
+/** Where sound and film are kept, next to FFmpeg in [natives]. */
+internal fun mediaIn(natives: File) = File(natives.absoluteFile.parentFile, "media")
 
 private const val MOST_IN_MEMORY = 64 * 1024 * 1024
 
@@ -54,7 +61,7 @@ private fun Source.There.header(): String? = try {
 internal suspend fun lookInside(source: Source, type: FileType, loudness: Boolean, natives: File): Inside = withContext(Dispatchers.IO) {
     unpackFFmpegInto(natives)
     try {
-        source.bytes("", natives).use { bytes ->
+        source.bytes("", natives, mediaIn(natives)).use { bytes ->
             Demuxer(bytes).use { d ->
                 val film = d.film?.takeIf { type == FileType.Film }?.let { firstPicture(d, it) }
                 Inside(

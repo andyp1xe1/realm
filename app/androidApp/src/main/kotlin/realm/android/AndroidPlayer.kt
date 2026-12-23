@@ -18,9 +18,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.compose.PlayerSurface
@@ -69,7 +73,7 @@ class AndroidPlayer(
 
     private fun exo(): ExoPlayer = made ?: ExoPlayer.Builder(context)
         .setLooper(Looper.getMainLooper())
-        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, web())))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, kept())))
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), !silent)
         .setHandleAudioBecomingNoisy(!silent)
         .build()
@@ -83,6 +87,12 @@ class AndroidPlayer(
             it.addListener(Listener())
             made = it
         }
+
+    /** What's streamed is kept as it comes, so playing it again, or over and over, asks the server for nothing. */
+    private fun kept() = CacheDataSource.Factory()
+        .setCache(MediaKept.of(context))
+        .setUpstreamDataSourceFactory(web())
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /** Every request asks for its own Authorization header, as a login may renew while something plays. */
     private fun web() = ResolvingDataSource.Factory(DefaultHttpDataSource.Factory()) { spec ->
@@ -218,5 +228,17 @@ class AndroidPlayer(
 
         /** Media3's codes for trouble with reading, from its ERROR_CODE_IO_UNSPECIFIED up to its parsing errors. */
         val IO_ERRORS = PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+    }
+}
+
+/** Sound and film kept on this device, the least recently played going first. Only one may have the folder open, so the process shares it. */
+@OptIn(UnstableApi::class)
+private object MediaKept {
+    private const val MOST = 500L * 1024 * 1024
+    private var cache: SimpleCache? = null
+
+    @Synchronized
+    fun of(context: Context): SimpleCache = cache ?: context.applicationContext.let { app ->
+        SimpleCache(File(app.cacheDir, "media"), LeastRecentlyUsedCacheEvictor(MOST), StandaloneDatabaseProvider(app)).also { cache = it }
     }
 }

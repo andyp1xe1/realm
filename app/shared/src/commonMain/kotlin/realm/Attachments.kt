@@ -93,7 +93,9 @@ class Attachments(
             is Attachment.Waiting -> Source.Here(a.file)
         }
         val whole = source is Source.Here || (a.size ?: Long.MAX_VALUE) <= MAX_LISTEN
-        platform.insides.look(insideKey(a), source?.let { { platform.lookInside(it, a.type, loudness = whole) } })
+        fun reading(loudness: Boolean): (suspend () -> Inside)? = source?.let { { platform.lookInside(it, a.type, loudness) } }
+        val glance = reading(loudness = false).takeIf { whole && a.type == FileType.Sound && (a.size ?: 0) > LONG_LISTEN }
+        platform.insides.look(insideKey(a), glance, reading(loudness = whole))
     }
 
     /** How far the download before opening [a] has got, 0 to 1; null when it isn't being opened. */
@@ -102,8 +104,8 @@ class Attachments(
     /** What the player is doing with [a], if it has it. */
     fun playback(a: Attachment): Playback? = platform.player.now?.takeIf { it.track.key == key(a) }
 
-    /** What [Platform.preview] is doing with [a], once there's a picture of it. */
-    fun preview(a: Attachment): Playback? = platform.preview.now?.takeIf { it.track.key == key(a) && it.ratio != null && it.error == null }
+    /** What [Platform.preview] is doing with [a]; there's a picture of it once its ratio is known. */
+    fun preview(a: Attachment): Playback? = platform.preview.now?.takeIf { it.track.key == key(a) && it.error == null }
 
     /** How far films were watched, in milliseconds, for the feed and the viewer to go on from. */
     private val places = mutableMapOf<Any, Long>()
@@ -227,6 +229,9 @@ class Attachments(
     companion object {
         /** The largest picture file shown in the app, as it's held in memory whole. */
         const val MAX_PICTURE = 60L * 1024 * 1024
+
+        /** A sound larger than this takes a while to hear out, so its length is found first. */
+        private const val LONG_LISTEN = 1024L * 1024
 
         /** The largest sound on the server read whole to draw how loud it is, a few minutes of music. */
         const val MAX_LISTEN = 8L * 1024 * 1024

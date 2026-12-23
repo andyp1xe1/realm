@@ -146,7 +146,7 @@ private fun Shown(image: ImageBitmap?, name: String) {
 @Composable
 private fun BoxScope.Centre(film: Boolean, look: Look) {
     val busy = look.moving != null || look.problem != null
-    if (!busy && (!film || look.preview != null)) return
+    if (!busy && (!film || look.preview?.ratio != null)) return
     RoundMark(look, Glass, Modifier.align(Alignment.Center), 56.dp) {
         Icon(Icons.Filled.PlayArrow, null, Modifier.size(32.dp), tint = Color.White)
     }

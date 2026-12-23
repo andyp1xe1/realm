@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -185,13 +186,9 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
     fun AttachButtons() {
         if (!canAttach) return
         Row {
-            IconButton(onClick = { scope.launch { stage(platform.pickFiles()) } }) {
-                Icon(Icons.Outlined.AttachFile, "Attach files")
-            }
+            Tool(Icons.Outlined.AttachFile, "Attach files", { scope.launch { stage(platform.pickFiles()) } })
             if (platform.canTakePhoto) {
-                IconButton(onClick = { scope.launch { stage(listOfNotNull(platform.takePhoto())) } }) {
-                    Icon(Icons.Outlined.PhotoCamera, "Take photo")
-                }
+                Tool(Icons.Outlined.PhotoCamera, "Take photo", { scope.launch { stage(listOfNotNull(platform.takePhoto())) } })
             }
         }
     }
@@ -199,9 +196,9 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
     @Composable
     fun SendOrMic() {
         if (!canSend) {
-            IconButton(onClick = ::record) { Icon(Icons.Outlined.Mic, "Record voice") }
+            Tool(Icons.Outlined.Mic, "Record voice", ::record)
         } else {
-            Box(Modifier.size(ControlHeight), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(ToolWidth, ControlHeight), contentAlignment = Alignment.Center) {
                 FilledIconButton(onClick = ::send, modifier = Modifier.size(38.dp)) {
                     Icon(Icons.AutoMirrored.Filled.Send, "Send", Modifier.size(18.dp))
                 }
@@ -257,7 +254,7 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
                     onSend = { model.voice.finish { model.sendFiles(listOf(it)) } },
                 )
             } else {
-                Column(Modifier.padding(4.dp)) {
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                     if (!editorShown && staged.isNotEmpty()) Tray(model)
                     Row(
                         if (editorShown) Modifier.weight(1f) else Modifier,
@@ -277,7 +274,8 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
                             onLines = { lines = it },
                             modifier = Modifier
                                 .weight(1f)
-                                .then(if (editorShown) Modifier.fillMaxHeight().padding(horizontal = 8.dp) else Modifier)
+                                .then(if (editorShown) Modifier.fillMaxHeight() else Modifier)
+                                .padding(horizontal = 4.dp)
                                 .focusRequester(focus)
                                 .onPreviewKeyEvent { e ->
                                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -313,16 +311,12 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
                                 },
                         )
                         if (editorShown) {
-                            IconButton(onClick = ::shrink, Modifier.align(Alignment.Top)) {
-                                Icon(Icons.Outlined.FullscreenExit, "Shrink composer")
-                            }
+                            Tool(Icons.Outlined.FullscreenExit, "Shrink composer", ::shrink, Modifier.align(Alignment.Top))
                         } else {
-                            IconButton(onClick = {
+                            Tool(Icons.Outlined.Fullscreen, "Expand composer", {
                                 mode = Mode.Manual
                                 focus.requestFocus()
-                            }) {
-                                Icon(Icons.Outlined.Fullscreen, "Expand composer")
-                            }
+                            })
                             SendOrMic()
                         }
                     }
@@ -331,7 +325,7 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AttachButtons()
                             if (editing != null) {
-                                IconButton(onClick = ::cancelEdit) { Icon(Icons.Outlined.Close, "Cancel edit") }
+                                Tool(Icons.Outlined.Close, "Cancel edit", ::cancelEdit)
                                 EditingLabel(editing.name, Modifier.weight(1f, fill = false))
                             }
                             Spacer(Modifier.weight(1f))
@@ -351,6 +345,13 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
         }
     }
 }
+
+/** Every button in the composer: half as much room on each side of its icon as the composer leaves round them all. */
+private val ToolWidth = 40.dp
+
+@Composable
+private fun Tool(icon: ImageVector, name: String, onClick: () -> Unit, modifier: Modifier = Modifier) =
+    IconButton(onClick, modifier.size(ToolWidth, ControlHeight)) { Icon(icon, name) }
 
 @Composable
 private fun EditingLabel(fileName: String?, modifier: Modifier = Modifier) {

@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import realm.FileType
 import realm.Source
 import realm.desktop.decodeImage
+import realm.jvm.DiskCache
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -17,6 +18,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -60,6 +62,26 @@ class EngineTest {
             check(System.nanoTime() < end) { "never $what" }
             Thread.sleep(5)
         }
+    }
+
+    @Test
+    fun whatWasPlayedOnceIsReadFromDiskTheNextTime() {
+        val store = DiskCache(Files.createTempDirectory("kept").toFile(), 10_000_000)
+        val url = "http://127.0.0.1:${server.address.port}/voice.m4a"
+        fun all() = KeptBytes(url, store) { RemoteBytes(url) { "Bearer t" } }.use { b ->
+            val buf = ByteArray(b.size.toInt())
+            var at = 0
+            val part = ByteArray(5000)
+            while (at < buf.size) at += b.read(at.toLong(), part, part.size).also { part.copyInto(buf, at, 0, it) }
+            assertEquals(-1, b.read(b.size, part, 1))
+            buf
+        }
+        val first = all()
+        val requests = asked.size
+        assertTrue(requests > 0)
+        assertContentEquals(EngineTest::class.java.getResourceAsStream("/media/voice.m4a")!!.readBytes(), first)
+        assertContentEquals(first, all())
+        assertEquals(requests, asked.size)
     }
 
     @Test

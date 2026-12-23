@@ -77,9 +77,9 @@ class Insides(private val platform: Platform) {
 
     /**
      * Finds out what's inside the file with [key]: from disk, else by [read]ing it, unless that's null. Waits a moment
-     * first, so what's scrolled past isn't read.
+     * first, so what's scrolled past isn't read. With [glance], what that finds shows until [read] is done.
      */
-    suspend fun look(key: Any, read: (suspend () -> Inside)?) {
+    suspend fun look(key: Any, glance: (suspend () -> Inside)? = null, read: (suspend () -> Inside)?) {
         if (key in found || !looking.add(key)) return
         try {
             val kept = (key as? String)?.let { withContext(Dispatchers.IO) { fromDisk(it) } }
@@ -88,6 +88,7 @@ class Insides(private val platform: Platform) {
             delay(PASSING_MILLIS)
             gate.withPermit {
                 withContext(NonCancellable) {
+                    glance?.let { put(key, it()) }
                     val inside = read()
                     put(key, inside)
                     if (key is String) keep(key, inside)
