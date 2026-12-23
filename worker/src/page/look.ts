@@ -116,5 +116,7 @@ time,.at{color:var(--mute);font-size:12px;line-height:16px;white-space:nowrap}
 .film video{width:100%;height:100%;object-fit:contain}
 .film media-control-bar{width:100%;padding:0 6px env(safe-area-inset-bottom);background:linear-gradient(#0000,#000b)}
 .film media-time-range{flex:1}
+.film::part(centered){display:grid;place-content:center;place-items:center}
+.film>[slot=centered-chrome]{grid-area:1/1}
 .film media-play-button{--media-button-icon-width:44px;--media-button-icon-height:44px;padding:16px;border-radius:50%;background:#0008}
 `);
