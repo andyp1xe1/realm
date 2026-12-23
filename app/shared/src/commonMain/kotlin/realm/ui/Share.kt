@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
@@ -89,16 +88,20 @@ fun ShareSheet(model: Model, onClose: () -> Unit, modifier: Modifier = Modifier,
 @Composable
 private fun SheetHeader(subject: Subject, onClose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Tile(subject.icon)
-        Spacer(Modifier.width(12.dp))
-        Text(
-            subject.title,
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (subject.count == null) {
+            BarTitle(subject.title, Modifier.weight(1f), start = 0.dp)
+        } else {
+            Tile(subject.icon)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                subject.title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         IconButton(onClick = onClose, Modifier.offset(x = 12.dp)) { Icon(Icons.Outlined.Close, "Close") }
     }
 }
@@ -213,7 +216,7 @@ private fun fileIcon(kind: String?) = when (kind) {
     else -> Icons.AutoMirrored.Outlined.InsertDriveFile
 }
 
-internal val Subject.icon: ImageVector get() = if (count == null) Icons.Outlined.Folder else fileIcon(first?.kind)
+internal val Subject.icon: ImageVector get() = fileIcon(first?.kind)
 
 @Composable
 private fun Tile(icon: ImageVector) {
