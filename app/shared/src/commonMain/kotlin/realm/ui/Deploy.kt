@@ -137,7 +137,7 @@ private fun ColumnScope.Confirm(l: Login.Confirm, cloudflare: CloudflareSetup) {
     if (plan.reuse.isNotEmpty()) Fact("Kept", plan.reuse.words())
 
     if (!found.r2Enabled) {
-        Fact("Needs", "R2 turned on for $account")
+        Fact("Needs", "R2 turned on for $account, which asks for a payment method")
         val uri = LocalUriHandler.current
         TextButton(onClick = { uri.openUri(R2NotEnabled.URL) }) { Text("Open the dashboard") }
     }
