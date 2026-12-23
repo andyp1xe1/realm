@@ -226,6 +226,9 @@ class Home(val platform: Platform, private val scope: CoroutineScope, private va
         }
     }
 
+    /** Whether anything is still on its way up, in any realm. */
+    val sending get() = models.values.any { it.sending }
+
     fun showTabs() {
         showingTabs = true
     }
@@ -250,7 +253,7 @@ class Home(val platform: Platform, private val scope: CoroutineScope, private va
 
     /** [space]'s feed, starting from its first page as kept last time. */
     fun modelOf(space: Space): Model = models.getOrPut(space.key) {
-        Model(platform, scopeOf(space), space.api, loadImages = !space.limited, FeedCache(platform.cache, space.key), bitmaps) {
+        Model(platform, scopeOf(space), space.api, loadImages = !space.limited, FeedCache(platform.cache, space.key), bitmaps, space.key) {
             shared.firstOrNull { it.key == space.key }
         }
     }
@@ -326,13 +329,6 @@ class Home(val platform: Platform, private val scope: CoroutineScope, private va
             appUpdates.refresh()
             (phase as? Phase.SignedIn)?.let { serverSettings.lookAt(it, known = null, force = false) }
         }
-    }
-
-    /** Looks for newer releases of the app and the server, unless that was done in the last day. */
-    fun lookForUpdates() {
-        if (releases.fresh) return
-        appUpdates.refresh()
-        (phase as? Phase.SignedIn)?.let { serverSettings.lookAt(it, known = null, force = false) }
     }
 
     private fun fetchAhead(p: Phase.SignedIn?, known: Info?, force: Boolean) {
@@ -493,7 +489,10 @@ class Home(val platform: Platform, private val scope: CoroutineScope, private va
         ownSpaces.remove(key)
         models.remove(key)
         tiles.forget(key, drop)
-        if (drop) FeedCache(platform.cache, key).forget()
+        if (drop) {
+            FeedCache(platform.cache, key).forget()
+            Writing.forget(prefs, key)
+        }
     }
 }
 

@@ -36,8 +36,9 @@ import java.awt.Dimension
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 fun main() = application {
     val platform = remember { DesktopPlatform() }
+    var quitting by remember { mutableStateOf(false) }
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = { quitting = true },
         title = "realm",
         icon = DotIcon,
         state = rememberWindowState(width = 880.dp, height = 820.dp),
@@ -68,7 +69,7 @@ fun main() = application {
             }
         }
         Box(Modifier.fillMaxSize().dragAndDropTarget(shouldStartDragAndDrop = { true }, target = dropTarget)) {
-            App(platform)
+            App(platform, quitting = quitting, onStay = { quitting = false }, onQuit = ::exitApplication)
             if (dragging) {
                 Box(
                     Modifier.fillMaxSize().background(Color(0xCC0E0E11)).padding(16.dp)

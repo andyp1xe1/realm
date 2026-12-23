@@ -140,9 +140,7 @@ private fun ColumnScope.Checks(account: Account, o: State) {
     Text("Deploy realm", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(4.dp))
     Text(
-        "Deploying puts realm on your own Cloudflare account: a worker that runs it, an R2 bucket that keeps your " +
-            "files, and a D1 database that keeps your items. The free plan is enough, but Cloudflare asks for a payment " +
-            "method to turn on R2. Its first 10 GB are free each month, and more is billed.",
+        "On your own Cloudflare account. Files need R2, which asks for a payment method; the first 10 GB are free.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -52,7 +52,7 @@ sealed interface Row {
 /**
  * One realm's feed, through [api]. Without [loadImages], images download only when asked, as every
  * download spends a link's use. With [cache], it starts from the first page kept last time. [arrivedBy] is the
- * share link it's seen through, when it's someone else's.
+ * share link it's seen through, when it's someone else's. The draft is kept under [draftKey].
  */
 class Model(
     val platform: Platform,
@@ -61,6 +61,7 @@ class Model(
     private val loadImages: Boolean = true,
     private val cache: FeedCache? = null,
     private val bitmaps: Bitmaps = Bitmaps(platform),
+    draftKey: String? = null,
     private val arrivedBy: () -> Space.Shared? = { null },
 ) {
     private val kept = cache?.first()
@@ -79,8 +80,16 @@ class Model(
 
     val voice = Voice(platform, scope) { message = it }
 
-    /** Text from outside for the composer to pick up. */
-    var incomingText by mutableStateOf<String?>(null)
+    val writing = Writing(platform.prefs, draftKey)
+
+    /** The item being edited in the composer; null while writing something new. */
+    var editing: Item?
+        get() = writing.editing
+        set(item) = if (item == null) writing.stopEditing() else writing.edit(item)
+
+    /** An edit is on its way to the server. */
+    var savingEdit by mutableStateOf(false)
+        private set
 
     /** The realm's share links, for the owner. */
     val shares = ShareLinks(scope, api) { id -> items.firstOrNull { it.id == id } }
@@ -98,7 +107,6 @@ class Model(
     var loaded by mutableStateOf(kept != null)
         private set
     var message by mutableStateOf<String?>(null)
-    var editing by mutableStateOf<Item?>(null)
 
     /** The search field is open; it stays open through the overview. */
     var searching by mutableStateOf(false)
@@ -136,7 +144,7 @@ class Model(
     private var asking: Pair<String, Filter>? = null
 
     private var fetchedAt: TimeSource.Monotonic.ValueTimeMark? = null
-    private val uploads = Semaphore(2)
+    private val uploads = Semaphore(1)
     private var pendingKeys = 0
 
     private val shown = kept?.items.orEmpty().mapTo(HashSet()) { it.id }
@@ -149,6 +157,13 @@ class Model(
     fun firstShown(key: String): Boolean = shown.add(key)
 
     val isOwner get() = api.isOwner
+
+    /** Whether things can be added here, as far as is known. */
+    val canWrite get() = isOwner || shared?.info?.let { Access.of(it.scope) != Access.View } ?: true
+
+    /** Why the first page couldn't be fetched, while there's nothing to show in its place. */
+    var unreachable by mutableStateOf<String?>(null)
+        private set
 
     /** Whether what's here can be edited and deleted, as far as is known. */
     val canChange get() = isOwner || shared?.info?.let { Access.of(it.scope) == Access.Edit } ?: true
@@ -174,6 +189,7 @@ class Model(
                 next = page.next
                 since = page.since
                 loaded = true
+                unreachable = null
                 fetchedAt = TimeSource.Monotonic.markNow()
                 keep()
             } catch (e: CancellationException) {
@@ -182,14 +198,22 @@ class Model(
                 if ("can't read" in (e.message ?: "")) {
                     canRead = false
                     loaded = true
-                } else if (!quietly) {
-                    fail(e)
+                } else {
+                    missed(e, quietly)
                 }
             } catch (e: Exception) {
-                if (!quietly) fail(e)
+                missed(e, quietly)
             } finally {
                 loading = false
             }
+        }
+    }
+
+    private fun missed(e: Exception, quietly: Boolean) {
+        if (!loaded) {
+            unreachable = explain(e)
+        } else if (!quietly) {
+            fail(e)
         }
     }
 
@@ -252,16 +276,17 @@ class Model(
     fun send(text: String) {
         val edit = editing
         if (edit != null) {
-            editing = null
             saveEdit(edit, text)
             return
         }
         if (staged.isNotEmpty()) {
             sendFiles(staged.toList(), text.takeIf { it.isNotBlank() })
             staged.clear()
+            writing.clear()
             return
         }
         if (text.isBlank()) return
+        writing.clear()
         enqueue(Pending(pendingKeys++, text, null, null))
     }
 
@@ -278,15 +303,16 @@ class Model(
         when (incoming) {
             is Incoming.Files -> {
                 stage(incoming.files)
-                incoming.caption?.let { incomingText = it }
+                incoming.caption?.let(writing::add)
             }
 
-            is Incoming.Text -> incomingText = incoming.text
+            is Incoming.Text -> writing.add(incoming.text)
         }
     }
 
+    /** Sends [files] one after another, so they land in that order, the last with the [caption], under them all. */
     fun sendFiles(files: List<LocalFile>, caption: String? = null) {
-        files.forEachIndexed { i, f -> enqueue(Pending(pendingKeys++, null, f, caption.takeIf { i == 0 })) }
+        files.forEachIndexed { i, f -> enqueue(Pending(pendingKeys++, null, f, caption.takeIf { i == files.lastIndex })) }
     }
 
     fun retry(p: Pending) {
@@ -346,15 +372,29 @@ class Model(
         bitmaps.put(api.cacheKey(item.id), Bitmaps.FULL, bmp)
     }
 
+    /** Whether something is still on its way up. */
+    val sending get() = pending.any { it.error == null }
+
     private fun saveEdit(item: Item, text: String) {
+        if (savingEdit) return
+        if (text.isBlank() && item.name == null) {
+            message = "A note can't be empty. Delete it instead."
+            return
+        }
+        savingEdit = true
         scope.launch {
             try {
-                val updated = api.edit(item.id, text.ifBlank { null })
+                val updated = api.edit(item.id, text.trim())
+                if (editing?.id == item.id) writing.stopEditing()
                 val i = items.indexOfFirst { it.id == item.id }
                 if (i >= 0) items[i] = updated
                 keep()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 fail(e)
+            } finally {
+                savingEdit = false
             }
         }
     }

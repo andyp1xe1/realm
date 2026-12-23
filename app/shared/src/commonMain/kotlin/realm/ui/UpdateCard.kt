@@ -54,7 +54,7 @@ private fun Card(news: UpdateNews, home: Home) {
     ) {
         Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)) {
             Text(news.title(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(news.details(), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium)
+            news.details()?.let { Text(it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 TextButton(onClick = home.updating::putOff) { Text("Later", color = MaterialTheme.colorScheme.onPrimaryContainer) }
                 Button(
@@ -75,17 +75,12 @@ private fun Card(news: UpdateNews, home: Home) {
 
 private fun UpdateNews.title(): String = when (this) {
     is UpdateNews.Installed -> "realm $app is installed"
-    is UpdateNews.Out -> if (app != null) "realm $app is out" else "Your server has an update"
+    is UpdateNews.Out -> if (app != null) "realm $app is out" else "Server update $server"
 }
 
-private fun UpdateNews.details(): String = when (this) {
-    is UpdateNews.Installed -> "Restart realm to use it."
-
-    is UpdateNews.Out -> when {
-        app != null && server != null -> "This updates the app, then your server to $server."
-        server != null -> "It can go to $server. Your notes and files stay as they are."
-        else -> "Your notes and files stay as they are."
-    }
+private fun UpdateNews.details(): String? = when (this) {
+    is UpdateNews.Installed -> null
+    is UpdateNews.Out -> server?.takeIf { app != null }?.let { "And $it for your server" }
 }
 
 private const val CARD_MILLIS = 250

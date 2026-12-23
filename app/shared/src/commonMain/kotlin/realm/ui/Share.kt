@@ -1,10 +1,9 @@
-// The share sheet: making a link to a realm or one item, and looking after the links there are.
+// The share sheet: making a link to a realm or one item, and the links there are.
 package realm.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,197 +15,212 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.Notes
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import realm.Access
 import realm.Item
 import realm.Link
-import realm.Loaded
 import realm.Model
 import realm.Space
-import realm.value
 
 /** Shares the realm called [title], or only [item] of it. */
 @Composable
 fun ShareDialog(model: Model, title: String, modifier: Modifier = Modifier, item: Item? = null, onDismiss: () -> Unit) =
     Sheet(onDismiss, modifier.padding(vertical = 16.dp)) { ShareSheet(model, onDismiss, title = title, item = item) }
 
-/** The link the sheet shows, and how it came to. */
-private class Shown(val link: Link, val how: How)
-
-private enum class How { Made, Found, Picked }
-
-/** The share sheet's content. With [initialUrl], it starts at the link with that address. */
+/** The share sheet's content. */
 @Composable
-fun ShareSheet(
-    model: Model,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    initialUrl: String? = null,
-    title: String? = null,
-    item: Item? = null,
-) {
-    if (!model.isOwner) {
-        Column(modifier) {
-            SheetHeader("Share", onClose)
-            Scrolling { PassOn(model, model.shared, title) }
-        }
-        return
-    }
-    val shares = model.shares
-    var asked by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        shares.refresh()
-        asked = true
-    }
-    val links = shares.links.state
-    val ready = item == null || links is Loaded.Known || (asked && !shares.links.refreshing)
+fun ShareSheet(model: Model, onClose: () -> Unit, modifier: Modifier = Modifier, title: String? = null, item: Item? = null) {
     Column(modifier) {
-        Loading(
-            if (ready) Loaded.Known(Unit) else Loaded.Unknown,
-            skeleton = {
-                Column {
-                    SheetHeader("Share", onClose)
-                    Spinner(FormRoom)
-                }
-            },
-        ) {
-            var shown by remember {
-                val known = links.value.orEmpty()
-                val first = known.firstOrNull { it.url == initialUrl }?.let { Shown(it, How.Picked) }
-                mutableStateOf(first ?: item?.let { shares.linkTo(it, now()) }?.let { Shown(it, How.Found) })
+        if (model.isOwner) {
+            LaunchedEffect(Unit) { model.shares.refresh() }
+            SheetHeader(Subject(title, item?.let { 1 }, item), onClose)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                ShareForm(model, item)
+                LinkList(model, title, item)
             }
-            LaunchedEffect(shares.stopped) { if (shown?.link?.token == shares.stopped) shown = null }
-            val current = shown?.takeUnless { it.link.token == shares.stopped }
-            val back = { shown = null }
-            Steps(current, step = { it?.link?.token }) { s ->
-                Column {
-                    if (s == null) {
-                        SheetHeader("Share", onClose)
-                        Scrolling {
-                            ShareForm(model, Subject(title, item?.let { 1 }, item), item) { shown = Shown(it, How.Made) }
-                            LinkList(model, title, item) { shown = Shown(it, How.Picked) }
-                        }
-                    } else {
-                        SheetHeader("Share link", onClose, onBack = back)
-                        Scrolling {
-                            LinkDetails(
-                                model,
-                                s.link,
-                                title,
-                                news = when (s.how) {
-                                    How.Made -> "Link copied. Paste it into a message to send it."
-                                    How.Found -> "You're already sharing this. Here's the link."
-                                    How.Picked -> null
-                                },
-                                onNew = back,
-                            )
-                        }
-                    }
-                }
-            }
+        } else {
+            PassOn(model, model.shared, title, onClose)
         }
     }
 }
 
-private val FormRoom = 300.dp
-
 @Composable
-private fun SheetHeader(title: String, onClose: () -> Unit, onBack: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) {
-            IconButton(onClick = onBack, Modifier.offset(x = (-12).dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+private fun SheetHeader(subject: Subject, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Tile(subject.icon)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            subject.title,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         IconButton(onClick = onClose, Modifier.offset(x = 12.dp)) { Icon(Icons.Outlined.Close, "Close") }
     }
 }
 
-@Composable
-private fun ColumnScope.Scrolling(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+/** How long a share link works; [seconds] is null until it's stopped. */
+enum class Ttl(val label: String, val described: String, val seconds: Long?) {
+    Hour("1h", "1 hour", 3600L),
+    Day("1d", "1 day", 86_400L),
+    Week("7d", "7 days", 604_800L),
+    Month("30d", "30 days", 2_592_000L),
+    Forever("∞", "No end", null),
+}
 
-/** What a link shares: an icon, its name and how much of the realm that is. */
+internal val Access.icon: ImageVector
+    get() = when (this) {
+        Access.View -> Icons.Outlined.Visibility
+        Access.Add -> Icons.Outlined.Add
+        Access.Edit -> Icons.Outlined.Edit
+    }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SubjectRow(subject: Subject, modifier: Modifier = Modifier, detail: String = subject.extent) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        SubjectTile(subject)
+private fun ShareForm(model: Model, item: Item?) = Column {
+    val scope = rememberCoroutineScope()
+    var access by remember { mutableStateOf(Access.View) }
+    var ttl by remember { mutableStateOf(Ttl.Day) }
+    var busy by remember { mutableStateOf(false) }
+    val copied = rememberCopied()
+
+    if (item == null) {
+        Segments(Access.entries, access, { it.label }, icon = { it.icon }) { access = it }
+        Spacer(Modifier.height(12.dp))
+    }
+    Segments(Ttl.entries, ttl, { it.label }, described = { it.described }) { ttl = it }
+    Spacer(Modifier.height(16.dp))
+    Button(
+        onClick = {
+            busy = true
+            scope.launch {
+                model.shares.create(access, item, ttl.seconds, null)?.let {
+                    model.platform.copyText(it.url)
+                    copied.show()
+                }
+                busy = false
+            }
+        },
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth().height(ControlHeight),
+        shape = MaterialTheme.shapes.small,
+    ) { CopyLabel(copied.showing) }
+    ShareProblem(model.shares.problem)
+}
+
+@Composable
+private fun CopyLabel(copied: Boolean) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.Link, null, Modifier.size(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(if (copied) "Copied" else "Copy link", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> Segments(
+    all: List<T>,
+    chosen: T,
+    label: (T) -> String,
+    described: (T) -> String = label,
+    icon: ((T) -> ImageVector)? = null,
+    onChoose: (T) -> Unit,
+) = SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+    all.forEachIndexed { i, it ->
+        SegmentedButton(
+            selected = it == chosen,
+            onClick = { onChoose(it) },
+            shape = SegmentedButtonDefaults.itemShape(i, all.size),
+            modifier = Modifier.height(ControlHeight),
+            colors = SegmentedButtonDefaults.colors(
+                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                inactiveContainerColor = Color.Transparent,
+            ),
+            icon = { if (icon != null) Icon(icon(it), null, Modifier.size(18.dp)) },
+        ) { Text(label(it), Modifier.semantics { contentDescription = described(it) }, maxLines = 1) }
+    }
+}
+
+/** A link by what tells it from the others, with [detail] under it. */
+@Composable
+internal fun SubjectRow(icon: ImageVector, title: String, detail: String, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Tile(icon)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(subject.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 private fun fileIcon(kind: String?) = when (kind) {
+    "note" -> Icons.AutoMirrored.Outlined.Notes
+    "link" -> Icons.Outlined.Language
     "image" -> Icons.Outlined.Image
     "audio" -> Icons.Outlined.MusicNote
     "video" -> Icons.Outlined.Movie
     else -> Icons.AutoMirrored.Outlined.InsertDriveFile
 }
 
+internal val Subject.icon: ImageVector get() = if (count == null) Icons.Outlined.Folder else fileIcon(first?.kind)
+
 @Composable
-private fun SubjectTile(subject: Subject) {
+private fun Tile(icon: ImageVector) {
     Box(
         Modifier.size(40.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer),
         contentAlignment = Alignment.Center,
-    ) {
-        val tint = MaterialTheme.colorScheme.onPrimaryContainer
-        val size = Modifier.size(20.dp)
-        when {
-            subject.count == null -> Icon(Icons.Outlined.Folder, null, size, tint)
-            subject.first?.kind == "note" -> Icon(Icons.AutoMirrored.Outlined.Notes, null, size, tint)
-            subject.first?.kind == "link" -> Icon(Icons.Outlined.Language, null, size, tint)
-            else -> Icon(fileIcon(subject.first?.kind), null, size, tint)
-        }
-    }
-}
-
-@Composable
-internal fun Muted(text: String, modifier: Modifier = Modifier, minLines: Int = 1) = Text(
-    text,
-    modifier,
-    style = MaterialTheme.typography.bodySmall,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-    minLines = minLines,
-)
-
-/** The time, kept right as each of [links] expires. */
-@Composable
-internal fun rememberNow(links: List<Link>): Long {
-    var now by remember { mutableLongStateOf(now()) }
-    LaunchedEffect(links, now) {
-        val next = links.mapNotNull { it.expires }.filter { it > now }.minOrNull() ?: return@LaunchedEffect
-        delay(next - now() + 1)
-        now = now()
-    }
-    return now
+    ) { Icon(icon, null, Modifier.size(20.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
 }
 
 /** What the server answers for a link that was stopped, expired or ran out of uses. */
@@ -214,33 +228,34 @@ private val GoneErrors = setOf("link not found or expired", "link used up")
 
 /** Sends on the link [by] someone else gave; only its owner can make, change or stop one. */
 @Composable
-private fun ColumnScope.PassOn(model: Model, by: Space.Shared?, title: String?) {
+private fun PassOn(model: Model, by: Space.Shared?, title: String?, onClose: () -> Unit) = Column {
     val info = by?.info
     val url = model.api.base
     val subject = Subject(info?.realm?.name ?: title, info?.items, info?.item)
     val link = Link("", info?.scope.orEmpty(), expires = info?.expires, maxUses = info?.usesLeft, url = url)
     val now = rememberNow(listOf(link))
-    SubjectRow(subject)
-    Spacer(Modifier.height(16.dp))
+    SheetHeader(subject, onClose)
     if (!link.works(now) || by?.error in GoneErrors) {
-        Text("This link has stopped working. Ask whoever sent it to you for a new one.", style = MaterialTheme.typography.bodyMedium)
-        return
+        Text("This link has stopped working.", color = MaterialTheme.colorScheme.error)
+        return@Column
     }
-    Text("Someone shared this with you. You can send the same link on.", style = MaterialTheme.typography.bodyMedium)
+    val copied = rememberCopied()
+    Button(
+        onClick = {
+            model.platform.copyText(url)
+            copied.show()
+        },
+        modifier = Modifier.fillMaxWidth().height(ControlHeight),
+        shape = MaterialTheme.shapes.small,
+    ) { CopyLabel(copied.showing) }
     if (info != null) {
-        Spacer(Modifier.height(4.dp))
-        Muted(subject.allows(Access.of(info.scope)))
-        Muted(
-            listOfNotNull(
-                if (info.expires == null) "It works until its owner stops it." else "It works ${until(info.expires, now, model.platform)}.",
-                info.usesLeft?.let { "It can be used $it more ${if (it == 1L) "time" else "times"}." },
-            ).joinToString(" "),
+        Text(
+            "${Access.of(link.scope).label} · ${link.lasts(now)}",
+            Modifier.fillMaxWidth().padding(top = 12.dp),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    Problem(by?.error)
-    Spacer(Modifier.height(16.dp))
-    CopyLink(url, model)
-    ForAgents(model, subject, url)
-    Spacer(Modifier.height(12.dp))
-    Muted("Only its owner can change this link or stop it.")
+    ShareProblem(by?.error)
 }

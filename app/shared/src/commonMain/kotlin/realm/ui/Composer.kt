@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -66,14 +67,13 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import realm.Attachment
 import realm.Bitmaps
@@ -81,8 +81,14 @@ import realm.LocalFile
 import realm.Model
 import realm.humanSize
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
-private enum class Mode { Compact, Auto, Manual }
+/** [Kept] is small because it was asked to be, however long the text. */
+private enum class Mode { Compact, Kept, Auto, Manual }
+
+/** For how long after sending the microphone, which takes the send button's place, ignores taps meant for that. */
+private val AFTER_SENDING = 600.milliseconds
 
 /** The composer's height with only the field in it, which the feed keeps free below it from the first frame. */
 val ComposerHeight = 4.dp + 4.dp + ControlHeight + 4.dp + 8.dp
@@ -94,36 +100,32 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val density = LocalDensity.current
-    var value by remember { mutableStateOf(TextFieldValue("")) }
+    val writing = model.writing
+    val value = writing.value
     val recording = model.voice.take
     var mode by remember { mutableStateOf(Mode.Compact) }
     var lines by remember { mutableIntStateOf(1) }
-    val expanded = mode != Mode.Compact && recording == null
+    val expanded = (mode == Mode.Auto || mode == Mode.Manual) && recording == null
     val desktop = platform.name == "desktop"
     val editing = model.editing
     val staged = model.staged
 
-    LaunchedEffect(editing) {
-        if (editing != null) {
-            val t = editing.text.orEmpty()
-            value = TextFieldValue(t, TextRange(t.length))
-            focus.requestFocus()
-        }
+    var asked by remember { mutableIntStateOf(if (desktop) -1 else writing.asks) }
+    LaunchedEffect(writing.asks) {
+        if (writing.asks != asked) focus.requestFocus()
+        asked = writing.asks
     }
-    LaunchedEffect(Unit) { if (desktop) focus.requestFocus() }
-
-    LaunchedEffect(model.incomingText) {
-        val t = model.incomingText ?: return@LaunchedEffect
-        model.incomingText = null
-        val joined = if (value.text.isBlank()) t else value.text.trimEnd() + "\n" + t
-        value = TextFieldValue(joined, TextRange(joined.length))
-        focus.requestFocus()
+    LaunchedEffect(value.text) {
+        delay(DRAFT_KEPT_AFTER)
+        writing.keep()
     }
+    DisposableEffect(writing) { onDispose(writing::keep) }
 
     LaunchedEffect(lines, value.text.isEmpty()) {
         when {
             mode == Mode.Compact && lines >= 4 -> mode = Mode.Auto
             mode == Mode.Auto && (value.text.isEmpty() || lines <= 2) -> mode = Mode.Compact
+            mode == Mode.Kept && value.text.isEmpty() -> mode = Mode.Compact
         }
     }
 
@@ -131,10 +133,15 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
         mode = Mode.Compact
     }
 
+    LaunchedEffect(editing) { if (editing == null) collapse() }
+
+    var sent by remember { mutableStateOf<TimeSource.Monotonic.ValueTimeMark?>(null) }
+
     fun send() {
         if (editing == null && value.text.isBlank() && staged.isEmpty()) return
         model.send(value.text)
-        value = TextFieldValue("")
+        if (editing != null) return
+        sent = TimeSource.Monotonic.markNow()
         collapse()
     }
 
@@ -146,21 +153,30 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
 
     fun cancelEdit() {
         model.editing = null
-        value = TextFieldValue("")
-        collapse()
     }
 
     fun record() {
+        if (sent?.let { it.elapsedNow() < AFTER_SENDING } == true) return
         collapse()
         model.voice.start()
     }
 
-    val canShrink = lines <= 2
     fun shrink() {
-        if (canShrink) collapse()
+        mode = if (lines >= 4) Mode.Kept else Mode.Compact
     }
 
-    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = expanded) { shrink() }
+    fun review() = model.voice.finish { model.stage(listOf(it)) }
+
+    NavigationBackHandler(
+        rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = expanded || recording != null || editing != null,
+    ) {
+        when {
+            recording != null -> review()
+            expanded -> shrink()
+            else -> cancelEdit()
+        }
+    }
 
     val canSend = editing != null || value.text.isNotBlank() || staged.isNotEmpty()
     val canAttach = editing == null
@@ -237,7 +253,7 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
                 RecordingPanel(
                     recording,
                     onCancel = model.voice::cancel,
-                    onReview = { model.voice.finish { model.stage(listOf(it)) } },
+                    onReview = ::review,
                     onSend = { model.voice.finish { model.sendFiles(listOf(it)) } },
                 )
             } else {
@@ -250,7 +266,7 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
                         if (!editorShown) AttachButtons()
                         Field(
                             value = value,
-                            onValueChange = { value = it },
+                            onValueChange = { writing.value = it },
                             placeholder = when {
                                 staged.isNotEmpty() -> "Add a caption…"
                                 editorShown -> "Write something…"
@@ -297,7 +313,7 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
                                 },
                         )
                         if (editorShown) {
-                            IconButton(onClick = ::shrink, Modifier.align(Alignment.Top), enabled = canShrink) {
+                            IconButton(onClick = ::shrink, Modifier.align(Alignment.Top)) {
                                 Icon(Icons.Outlined.FullscreenExit, "Shrink composer")
                             }
                         } else {
@@ -349,6 +365,8 @@ private fun EditingLabel(fileName: String?, modifier: Modifier = Modifier) {
 }
 
 private val TileSize = 64.dp
+
+private const val DRAFT_KEPT_AFTER = 400L
 
 /** How far past a tile's corner the 48 dp around its remove button reach, so the tile keeps most of its own. */
 private val RemoveReach = 11.dp

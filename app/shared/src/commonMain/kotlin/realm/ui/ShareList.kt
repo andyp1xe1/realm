@@ -1,31 +1,42 @@
-// The links a realm or item is shared by now, each with what can be done about it.
+// The links a realm or item is shared by now, each with copying it and stopping it.
 package realm.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import realm.Access
 import realm.Item
 import realm.Link
@@ -35,95 +46,132 @@ import realm.value
 
 /** The links to the realm called [title] and what's in it, or only those that share [item]. */
 @Composable
-internal fun ColumnScope.LinkList(model: Model, title: String?, item: Item?, onOpen: (Link) -> Unit) {
+internal fun LinkList(model: Model, title: String?, item: Item?) {
     val shares = model.shares
     val state = shares.links.state
     val now = rememberNow(state.value.orEmpty())
-    Problem(shares.problem)
-    if (shares.stopped != null) {
-        Spacer(Modifier.height(12.dp))
-        News("Stopped. That link no longer works.")
-    }
-    Spacer(Modifier.height(20.dp))
-    Text("Shared now", style = MaterialTheme.typography.labelLarge)
     if (state == Loaded.Unknown && !shares.links.refreshing) {
         InlineButton("Try again", shares::refresh)
         return
     }
-    Loading(state, skeleton = { Column { repeat(2) { LinkSkeleton() } } }) { all ->
-        val (live, ended) = all.filter { item == null || it.items?.contains(item.id) == true }.partition { it.works(now) }
-        Column {
-            if (live.isEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Muted(
-                    "No links${if (item == null) "" else " to this"} yet. The ones you make show up here, and you can stop them any time.",
-                )
-            }
-            live.sortedBy { it.items != null }.forEach { l -> key(l.token) { LiveLink(l, model, title, now) { onOpen(l) } } }
-            if (ended.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text("No longer working", style = MaterialTheme.typography.labelLarge)
-                ended.forEach { l -> key(l.token) { EndedLink(l, model, title, now) } }
-            }
+    Loading(state, skeleton = {}) { all ->
+        val shown = all.filter { item == null || it.items?.contains(item.id) == true }.sortedByDescending { it.works(now) }
+        Column(Modifier.padding(top = if (shown.isEmpty()) 0.dp else 16.dp)) {
+            shown.forEach { l -> key(l.token) { LinkRow(l, model, title, item, now) } }
         }
     }
 }
 
-private val TextStart = 52.dp
-
 @Composable
-private fun LiveLink(l: Link, model: Model, title: String?, now: Long, onOpen: () -> Unit) {
+private fun LinkRow(l: Link, model: Model, title: String?, item: Item?, now: Long) = Column {
+    val works = l.works(now)
     val subject = l.subject(title, model.shares::item)
-    val detail = listOfNotNull(l.label, Access.of(l.scope).label, until(l.expires, now, model.platform), l.usesLeft()).joinToString(" · ")
-    Column {
-        Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                .clickable(onClickLabel = "Details", role = Role.Button, onClick = onOpen)
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Changing(subject.title to detail, Modifier.weight(1f)) { (_, detail) -> SubjectRow(subject, detail = detail) }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Row(Modifier.padding(start = TextStart)) {
-            val copied = rememberCopied()
-            TextButton(
+    var menu by remember { mutableStateOf(false) }
+    var stopping by remember { mutableStateOf(false) }
+    val copied = rememberCopied()
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val access = Access.of(l.scope)
+        val whole = l.items == item?.let { listOf(it.id) }
+        SubjectRow(
+            if (whole) access.icon else subject.icon,
+            if (whole) access.label else subject.title,
+            if (works) listOfNotNull(l.label, access.label.takeIf { !whole }, l.lasts(now)).joinToString(" · ") else "Expired",
+            Modifier.weight(1f).alpha(if (works) 1f else 0.5f),
+        )
+        if (works) {
+            IconButton(
                 onClick = {
                     model.platform.copyText(l.url)
                     copied.show()
                 },
-                Modifier.alignStart(),
-            ) { Text(if (copied.showing) "Link copied" else "Copy link") }
-            StopSharing(model, l, subject)
+            ) { Icon(if (copied.showing) Icons.Outlined.Check else Icons.Outlined.ContentCopy, "Copy link", Modifier.size(20.dp)) }
         }
-    }
-}
-
-@Composable
-private fun EndedLink(l: Link, model: Model, title: String?, now: Long) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        SubjectRow(
-            l.subject(title, model.shares::item),
-            Modifier.weight(1f).alpha(0.6f),
-            listOfNotNull(l.label, l.ended(now)).joinToString(" · "),
-        )
-        TextButton(
-            onClick = { model.shares.stop(l, quietly = true) },
-            enabled = l.token !in model.shares.stopping,
-        ) { Text("Remove") }
-    }
-}
-
-@Composable
-private fun LinkSkeleton() {
-    Column {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(TextStart).height(40.dp))
-            Column(Modifier.weight(1f)) {
-                SkeletonLine(0.5f, style = MaterialTheme.typography.bodyLarge)
-                SkeletonLine(0.7f, style = MaterialTheme.typography.bodySmall)
+        Box(Modifier.offset(x = 12.dp)) {
+            IconButton(onClick = { menu = true }, enabled = l.token !in model.shares.stopping) { Icon(Icons.Outlined.MoreVert, "More") }
+            DropdownMenu(
+                menu,
+                { menu = false },
+                shape = MaterialTheme.shapes.small,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                if (works) {
+                    DropdownMenuItem(
+                        text = { Text("Copy for an AI agent") },
+                        leadingIcon = { Icon(Icons.Outlined.SmartToy, null) },
+                        onClick = {
+                            model.platform.copyText(subject.prompt(l.url))
+                            copied.show()
+                            menu = false
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(if (works) "Stop sharing" else "Remove", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Outlined.LinkOff, null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                        menu = false
+                        if (works) stopping = true else model.shares.stop(l, quietly = true)
+                    },
+                )
             }
         }
-        Box(Modifier.padding(start = TextStart)) { InlineButtonSkeleton(0.4f) }
     }
+    if (stopping) {
+        Confirm(
+            "Stop sharing “${subject.title.trim('“', '”')}”?",
+            "The link stops working for everyone.",
+            "Stop",
+            onDismiss = { stopping = false },
+            onConfirm = { model.shares.stop(l) },
+        )
+    }
+}
+
+/** The time, kept right as each of [links] expires. */
+@Composable
+internal fun rememberNow(links: List<Link>): Long {
+    var now by remember { mutableLongStateOf(now()) }
+    LaunchedEffect(links, now) {
+        val next = links.mapNotNull { it.expires }.filter { it > now }.minOrNull() ?: return@LaunchedEffect
+        delay(next - now() + 1)
+        now = now()
+    }
+    return now
+}
+
+/** Says for a moment that something was copied. */
+internal class Copied {
+    private var times by mutableIntStateOf(0)
+    var showing by mutableStateOf(false)
+        private set
+
+    fun show() {
+        times++
+        showing = true
+    }
+
+    @Composable
+    fun Fading() {
+        LaunchedEffect(times) {
+            delay(COPIED_MILLIS)
+            showing = false
+        }
+    }
+}
+
+private const val COPIED_MILLIS = 1500L
+
+@Composable
+internal fun rememberCopied(): Copied = remember { Copied() }.also { it.Fading() }
+
+/** What went wrong, announced by screen readers as it appears; nothing when [text] is null. */
+@Composable
+internal fun ShareProblem(text: String?) {
+    if (text == null) return
+    Text(
+        text,
+        Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }

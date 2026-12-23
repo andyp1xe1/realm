@@ -103,7 +103,7 @@ private data class Links(val links: List<Link>)
 private data class ErrorBody(val error: String? = null)
 
 @Serializable
-private data class TextBody(val text: String?)
+private data class TextBody(val text: String)
 
 @Serializable
 private data class NewLink(
@@ -211,7 +211,8 @@ class Api(base: String, private val bearer: Bearer?, private val source: String,
         setBody(TextBody(text))
     }.ok().body()
 
-    suspend fun edit(id: String, text: String?): Item = http.patch("$base/items/$id") {
+    /** Replaces an item's text; an empty one takes a file's caption away. */
+    suspend fun edit(id: String, text: String): Item = http.patch("$base/items/$id") {
         contentType(ContentType.Application.Json)
         setBody(TextBody(text))
     }.ok().body()

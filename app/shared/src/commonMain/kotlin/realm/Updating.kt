@@ -80,6 +80,13 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
             }
         }
 
+    /** Looks for newer releases of the app and the server, unless that was done in the last day. */
+    fun look() {
+        if (home.releases.fresh) return
+        home.appUpdates.refresh()
+        (home.phase as? Phase.SignedIn)?.let { home.serverSettings.lookAt(it, known = null, force = false) }
+    }
+
     /** Looks for newer releases of the app and the server's worker now. */
     fun check() {
         if (home.phase is Phase.SignedIn) home.serverSettings.checkForUpdates() else home.appUpdates.check()

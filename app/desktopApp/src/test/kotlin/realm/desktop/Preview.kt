@@ -119,7 +119,7 @@ private fun modes() {
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at)
         } else {
             // The expand button, next to the mic. Short text, so closing it again sticks.
-            m.incomingText = "a short note"
+            m.receive(realm.Incoming.Text("a short note"))
             repeat(5) { frame() }
             val at = androidx.compose.ui.geometry.Offset(315f * 2, 783f * 2)
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, at)
@@ -330,7 +330,7 @@ fun main(args: Array<String>) {
         staged.addAll(withFiles.staged)
         items.add(0, items[4].copy(id = "long", text = (1..9).joinToString("\n") { "line $it of a caption" }))
         this.editing = null
-        incomingText = items[0].text
+        receive(realm.Incoming.Text(items[0].text.orEmpty()))
     }
     shot("composer-staged-expanded", 400, 820) { Screen(withFilesLong) }
     shot("recording", 400, 220, realtimeMs = 2500) {
@@ -383,10 +383,10 @@ fun main(args: Array<String>) {
             androidx.compose.foundation.layout.Column(Modifier.padding(20.dp)) { ShareSheet(unknown, {}) }
         }
     }
-    for ((name, url, h) in listOf(Triple("share-form", null, 510), Triple("share-copy", "https://realm.example.dev/s/a1", 430))) {
-        shot(name, 460, h) {
+    run {
+        shot("share-form", 460, 510) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
-                androidx.compose.foundation.layout.Column(Modifier.padding(20.dp)) { ShareSheet(sharing, {}, initialUrl = url) }
+                androidx.compose.foundation.layout.Column(Modifier.padding(20.dp)) { ShareSheet(sharing, {}, title = "Main") }
             }
         }
     }

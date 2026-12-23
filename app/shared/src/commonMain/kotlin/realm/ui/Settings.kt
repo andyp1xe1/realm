@@ -26,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -33,6 +34,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
@@ -51,10 +55,13 @@ private val SectionGap = 24.dp
 /** The screen the app is on, with the settings page over it while it's open; under it, the screen keeps its place. */
 @Composable
 fun Screens(home: Home, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize()) {
-        SetupOrTabs(home)
+    val covered = home.settings && home.screen != Screen.Setup
+    val focus = LocalFocusManager.current
+    LaunchedEffect(covered) { if (covered) focus.clearFocus() }
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        SetupOrTabs(home, if (covered) Modifier.clearAndSetSemantics {} else Modifier)
         AnimatedVisibility(
-            home.settings && home.screen != Screen.Setup,
+            covered,
             enter = fadeIn(tween(PAGE_MILLIS)) + slideInHorizontally(tween(PAGE_MILLIS)) { it / 8 },
             exit = fadeOut(tween(PAGE_MILLIS)) + slideOutHorizontally(tween(PAGE_MILLIS)) { it / 8 },
         ) { SettingsPage(home) }
@@ -69,7 +76,7 @@ fun SettingsPage(home: Home, modifier: Modifier = Modifier) {
     val close = { home.settings = false }
     NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = home.settings) { close() }
     Column(
-        modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).onPreviewKeyEvent { e ->
+        modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {}.onPreviewKeyEvent { e ->
             (e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) close() }
         },
         horizontalAlignment = Alignment.CenterHorizontally,

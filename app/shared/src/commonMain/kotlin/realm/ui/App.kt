@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,7 +86,7 @@ import realm.Platform
 import kotlin.time.Duration.Companion.minutes
 
 @Composable
-fun App(platform: Platform, modifier: Modifier = Modifier) {
+fun App(platform: Platform, modifier: Modifier = Modifier, quitting: Boolean = false, onStay: () -> Unit = {}, onQuit: () -> Unit = {}) {
     RealmTheme {
         val scope = rememberCoroutineScope()
         val home = remember { Home(platform, scope) }
@@ -110,11 +111,20 @@ fun App(platform: Platform, modifier: Modifier = Modifier) {
             }
         }
 
+        val quit by rememberUpdatedState(onQuit)
+        if (quitting) {
+            if (home.sending) {
+                Confirm("Still sending", "Quitting now loses what hasn't finished.", "Quit", onDismiss = onStay, onConfirm = onQuit)
+            } else {
+                LaunchedEffect(Unit) { quit() }
+            }
+        }
+
         LaunchedEffect(Unit) { platform.incoming.collect(home::receive) }
         LaunchedEffect(Unit) {
             while (true) {
                 delay(LOOK_FOR_UPDATES)
-                if (platform.isForeground) home.lookForUpdates()
+                if (platform.isForeground) home.updating.look()
             }
         }
         if (model != null) {
@@ -239,13 +249,38 @@ fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             var editorOpen by remember { mutableFloatStateOf(0f) }
             val faded = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - editorOpen }
-            Feed(model, faded, bottomPadding = composerHeight, onShare = { model.sharing = true })
-            Composer(model, Modifier.align(Alignment.BottomCenter), onCompactHeight = { composerHeight = it }, onOpen = { editorOpen = it })
+            val problem = model.unreachable
+            if (problem == null) {
+                Feed(model, faded, bottomPadding = if (model.canWrite) composerHeight else 8.dp, onShare = { model.sharing = true })
+            } else {
+                Unreachable(problem, model::refresh, Modifier.align(Alignment.Center))
+            }
+            if (model.canWrite) {
+                Composer(model, Modifier.align(Alignment.BottomCenter), onCompactHeight = { composerHeight = it }, onOpen = {
+                    editorOpen =
+                        it
+                })
+            }
         }
     }
 
     if (model.sharing) ShareDialog(model, title) { model.sharing = false }
     model.sharingItem?.let { ShareDialog(model, title, item = it) { model.sharingItem = null } }
+}
+
+@Composable
+private fun Unreachable(problem: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Can't show this realm", style = MaterialTheme.typography.titleMedium)
+        Text(
+            problem,
+            Modifier.padding(top = 4.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        TextButton(onClick = onRetry, Modifier.padding(top = 8.dp)) { Text("Try again") }
+    }
 }
 
 @Composable
