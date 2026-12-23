@@ -9,6 +9,9 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   android:
     runs-on: ubuntu-latest
     defaults:
@@ -74,7 +77,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [android, linux]
+    needs: [tests, android, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
