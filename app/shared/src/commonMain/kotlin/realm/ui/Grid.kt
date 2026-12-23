@@ -34,9 +34,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -238,32 +240,42 @@ private fun Tile(home: Home, space: Space, page: Dp, current: Boolean, dimmed: B
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Changing(space.name) { name ->
-            Text(
-                name,
-                Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Changing(details(home, space)) { details ->
-            Text(
-                details,
-                Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (space is Space.Shared &&
-                    space.error != null
-                ) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.weight(1f).clip(MaterialTheme.shapes.small)
+                    .combinedClickable(enabled = !dimmed, onClick = { home.open(space) }, onLongClick = { menu = true })
+                    .padding(vertical = 4.dp),
+            ) {
+                Changing(space.name) { name ->
+                    Text(
+                        name,
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Changing(details(home, space)) { details ->
+                    Text(
+                        details,
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (space is Space.Shared &&
+                            space.error != null
+                        ) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Outlined.MoreVert, "More", Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 

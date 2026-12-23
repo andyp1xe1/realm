@@ -102,7 +102,15 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
         val u = underway ?: return
         val d = due
         when {
-            d.server != null && home.session?.login?.account == null -> home.cloudflare.manage(then = ::next)
+            d.server != null && home.session?.login?.account == null -> {
+                keep(null)
+                home.cloudflare.manage(
+                    then = {
+                        keep(u)
+                        next()
+                    },
+                )
+            }
 
             d.app != null && d.app != u.app -> {
                 keep(UpdateAsked(d.app))

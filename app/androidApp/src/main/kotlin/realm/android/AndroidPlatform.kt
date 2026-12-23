@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -75,6 +76,7 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override val canTakePhoto = true
     override val isForeground get() = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     override val updater: Updater? = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName
+        ?.takeIf { activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0 }
         ?.let(AppVersion::parse)?.let { AndroidUpdater(activity, it) }
 
     private val sp = activity.getSharedPreferences("realm", Context.MODE_PRIVATE)

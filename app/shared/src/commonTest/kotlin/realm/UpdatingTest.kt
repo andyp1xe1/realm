@@ -146,6 +146,19 @@ class UpdatingTest {
     }
 
     @Test
+    fun anUpdateWaitingOnALoginThatNeverCameDoesntAskAgainOnTheNextStart() = runTest {
+        val prefs = MapPrefs("server" to "https://realm.jo.workers.dev", "token" to "t")
+        val cloud = Cloud(this).apply {
+            worker = true
+            build = "v1.1.0"
+        }
+        val home = home(prefs, cloud)
+        until(home) { home.updating.news != null }
+        home.updating.start()
+        assertFalse(home(prefs, cloud).updating.asked)
+    }
+
+    @Test
     fun anUpdateAskedForUpdatesTheAppThenTheServerOnceTheAppRestarts() = runTest {
         val prefs = MapPrefs().apply { saveOwn(Connection.ByCloudflare("https://realm.jo.workers.dev", login.copy(account = "a1"))) }
         val cloud = Cloud(this).apply {
