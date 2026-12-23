@@ -6,11 +6,10 @@ const form = $('composer'), field = $('text'), go = form.querySelector('.go');
 const ONE_REQUEST = 95e6, PART = 32 * 1024 * 1024, LONGEST_CAPTION = 1000;
 let staged = [], line = Promise.resolve();
 const active = new Set();
-const icon = (name) => document.importNode($('icon-' + name).content, true);
 
 function ready() {
   go.disabled = !field.value.trim() && !staged.length;
-  field.placeholder = staged.length ? 'Add a caption' : 'Write a note';
+  field.placeholder = staged.length ? 'Caption' : 'Note';
   field.style.height = 'auto';
   field.style.height = field.scrollHeight + 'px';
 }
@@ -19,11 +18,11 @@ function stage(files) {
   const refused = [];
   let used = staged.reduce((n, f) => n + f.size, 0);
   for (const f of files) {
-    if (!f.size) refused.push(f.name + ' is empty or a folder, so it can\'t be sent.');
-    else if (used + f.size > room) refused.push(f.name + ' is ' + size(f.size) + '. This link has room for ' + size(Math.max(0, room - used)) + '.');
+    if (!f.size) refused.push(f.name + ': empty');
+    else if (used + f.size > room) refused.push(f.name + ': ' + size(f.size) + ', only ' + size(Math.max(0, room - used)) + ' left');
     else { staged.push(f); used += f.size; }
   }
-  $('refused').textContent = refused.join(' ');
+  $('refused').textContent = refused.join('\n');
   tray();
 }
 function tray() {
@@ -54,7 +53,7 @@ function request(job, method, path, data, type, progress) {
 async function deliver(job) {
   const { file, text } = job, JSON_TYPE = 'application/json';
   if (!file) return request(job, 'POST', '/items', text, 'text/plain;charset=utf-8');
-  const at = (n) => { job.bar.value = n / file.size; job.state.textContent = size(Math.min(n, file.size)) + ' of ' + size(file.size); };
+  const at = (n) => { job.ring?.at(n / file.size); job.state.textContent = size(Math.min(n, file.size)) + ' / ' + size(file.size); };
   if (file.size <= ONE_REQUEST) {
     const caption = text ? '?text=' + encodeURIComponent(text) : '';
     return request(job, 'PUT', '/files/' + encodeURIComponent(file.name) + caption, file, file.type || 'application/octet-stream', at);
@@ -67,26 +66,70 @@ async function deliver(job) {
   return request(job, 'POST', '/uploads/' + job.upload + '/complete', JSON.stringify({ parts: job.parts }), JSON_TYPE);
 }
 
+const KINDS = { image: 'photo', video: 'video', audio: 'recording' };
 function draw(job) {
-  const { file, text } = job;
-  job.state = make('small', { textContent: file ? size(file.size) : '' });
-  job.bar = make('progress', { max: 1, value: 0, ariaLabel: 'Sending ' + (file ? file.name : 'note') });
-  const card = make('div', { className: 'card' });
+  const { file, text } = job, kind = /^(image|video|audio)\//.exec(file?.type)?.[1] ?? (file ? 'file' : 'note');
+  const card = make('div', { className: 'card' }), a = job.article = make('article', { job }, card);
+  Object.assign(a.dataset, { kind, name: file?.name ?? '', size: file?.size ?? 0, called: KINDS[kind] ?? file?.name ?? 'note', seen: '' });
+  job.state = make('span', { className: 'length' });
+  job.slot = make('span', { className: 'at' });
   if (file) {
-    const tile = make('span', { className: 'tile' }, icon(/^(image|audio|video)/.exec(file.type)?.[0] ?? 'file'));
-    card.append(make('div', { className: 'file' }, tile, make('span', {}, make('b', { textContent: file.name }), job.state, job.bar)));
+    job.url = URL.createObjectURL(file);
+    job.round = make('button', { type: 'button', className: 'round' }, icon('attach'));
+    if (kind === 'image' || kind === 'video') {
+      const frame = make('div', { className: 'frame' }, ...picture(kind, job.url, a.dataset.called).slice(0, 1), job.round, job.state);
+      job.state.classList.add('pill');
+      card.classList.add('media');
+      card.append(frame);
+      fit(frame);
+    } else {
+      const row = make('div', { className: 'row ' + (kind === 'audio' ? 'sound' : 'file') }, job.round);
+      if (kind === 'audio') row.append(make('div', { className: 'seek' }, make('div', { className: 'wave' }), make('input', { type: 'range', disabled: true, ariaLabel: 'Position' })));
+      else row.append(make('b', { textContent: file.name }));
+      row.append(make('div', { className: 'details' }, job.state, text ? '' : job.slot));
+      card.append(row);
+    }
   }
-  if (text) card.append(make('div', { className: 'text' }, make('p', {}, ...linkify(text))));
-  job.meta = make('div', { className: 'meta' });
-  job.article = make('article', {}, card, job.meta);
-  $('sending').append(job.article);
+  if (text) card.append(make('div', { className: 'text' }, make('p', {}, ...linkify(text)), job.slot));
+  else if (card.classList.contains('media')) { job.slot.classList.add('pill'); card.append(job.slot); }
+  const dots = make('button', { type: 'button', className: 'dots', ariaLabel: 'More for ' + a.dataset.called }, icon('dots'));
+  dots.dataset.do = 'menu';
+  (card.querySelector('.row') ?? card).append(make('div', { className: 'tools' }, dots));
+  $('sending').append(a);
 }
-function button(label, act, className = '') {
-  const b = make('button', { type: 'button', textContent: label, className });
-  b.onclick = act;
-  return b;
+const retry = (job) => (job.again ? queue(job) : actions.menu(job.article.querySelector('.dots')));
+/** The round button says how a file is doing; a note has only its corner to say it in. */
+function face(job, state) {
+  const { round, slot, article } = job;
+  article.classList.toggle('failed', state === 'failed');
+  if (round) {
+    job.ring?.done();
+    job.ring = state === 'busy' ? ring(round) : null;
+    job.ring?.at(0);
+    if (state === 'failed') round.replaceChildren(icon('again'));
+    round.ariaLabel = state === 'busy' ? 'Cancel' : 'Try again';
+    round.onclick = () => (state === 'busy' ? remove(job) : retry(job));
+    round.hidden = state === 'sent' && article.querySelector('.frame');
+    if (state === 'sent') {
+      const plays = article.dataset.kind === 'audio';
+      round.replaceChildren(icon(plays ? 'play' : 'check'));
+      round.disabled = !plays;
+      if (plays) { round.onclick = null; round.dataset.do = 'play'; listen(article).catch(() => {}); }
+    }
+  }
+  if (state === 'sent') return slot.replaceWith(make('time', { dateTime: new Date().toISOString(), className: slot.className }));
+  const mark = make('button', { type: 'button', className: 'mark', ariaLabel: 'Try again' }, icon('again'));
+  mark.onclick = () => retry(job);
+  slot.replaceChildren(...(round ? [] : [state === 'failed' ? mark : icon('clock')]));
 }
-const meta = (job, t, ...more) => job.meta.replaceChildren(make('span', { textContent: t }), ...more);
+function jobChoices(job) {
+  const failed = job.article.classList.contains('failed'), list = [];
+  if (failed && job.again) list.push({ icon: 'again', label: 'Try again', act: () => queue(job) });
+  if (job.text) list.push({ icon: 'copy', label: job.file ? 'Copy caption' : 'Copy', act: () => copy(job.text) });
+  if (failed || active.has(job)) list.push({ icon: 'trash', label: 'Delete', danger: true, act: () => remove(job) });
+  else if (job.file) list.push({ icon: 'down', label: 'Download', act: () => save(job) });
+  return list;
+}
 const remove = (job) => {
   job.gone = true;
   active.delete(job);
@@ -102,28 +145,23 @@ async function run(job) {
   try { item = await deliver(job); } catch (e) {
     if (job.gone) return;
     active.delete(job);
-    job.article.classList.add('failed');
-    job.bar.remove();
-    const again = e.status !== 403 && e.status !== 404 && e.status !== 410 && e.status !== 413;
-    const copy = button('Copy');
-    copy.dataset.do = 'copy';
-    const follow = atEnd();
-    meta(job, 'Not sent. ' + (e.status === 404 ? 'This link has stopped working.' : e.message),
-      ...(again ? [button('Try again', () => queue(job), 'retry')] : []), ...(job.text ? [copy] : []), button('Remove', () => remove(job)));
-    if (follow) toEnd();
-    say('Not sent. ' + e.message);
-    return e.status === 404 || e.status === 410 ? end(e) : budget(false);
+    job.again = ![403, 404, 410, 413].includes(e.status);
+    face(job, 'failed');
+    job.state.textContent = e.message;
+    if (isEnd(e)) return end(e);
+    toast(e.message);
+    return budget(false);
   }
   active.delete(job);
   job.upload = null;
-  job.bar.remove();
-  if (job.file) job.state.textContent = size(job.file.size);
-  meta(job, 'Sent ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  face(job, 'sent');
+  if (job.article.dataset.kind !== 'audio') job.state.textContent = job.file && !job.article.querySelector('.frame') ? size(job.file.size) : '';
+  tidy();
   say('Sent');
   if (canRead) {
+    if (job.file) kept.set(item.id, job);
     try {
-      const article = await part({ item: item.id });
-      const follow = atEnd();
+      const article = await part({ item: item.id }), follow = atEnd();
       place(article);
       job.article.remove();
       tidy();
@@ -133,12 +171,10 @@ async function run(job) {
   budget(true);
 }
 function queue(job) {
-  if (job.article) {
-    job.article.classList.remove('failed');
-    if (job.file) job.state.after(job.bar);
-  } else draw(job);
+  if (!job.article) draw(job);
   active.add(job);
-  meta(job, 'Sending', button('Cancel', () => remove(job)));
+  face(job, 'busy');
+  job.state.textContent = job.file ? size(job.file.size) : '';
   line = line.then(() => run(job));
 }
 async function submit() {
@@ -161,7 +197,7 @@ form.onsubmit = (e) => { e.preventDefault(); submit(); };
 field.oninput = ready;
 field.onkeydown = (e) => {
   if (e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
-  if (e.ctrlKey || e.metaKey || !matchMedia('(pointer:coarse)').matches) { e.preventDefault(); submit(); }
+  if (e.ctrlKey || e.metaKey || !touch) { e.preventDefault(); submit(); }
 };
 field.onpaste = (e) => { if (e.clipboardData.files.length) { e.preventDefault(); stage(e.clipboardData.files); } };
 $('files').onchange = (e) => { stage([...e.target.files]); e.target.value = ''; field.focus(); };
@@ -184,6 +220,6 @@ visualViewport?.addEventListener('resize', () => {
   const hidden = visualViewport.scale === 1 ? Math.max(0, innerHeight - visualViewport.height) : 0;
   form.style.bottom = hidden + 'px';
 });
-if (!matchMedia('(pointer:coarse)').matches) field.focus({ preventScroll: true });
+if (!touch) field.focus({ preventScroll: true });
 ready();
 `);

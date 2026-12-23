@@ -38,6 +38,7 @@ import {
 } from "./items.ts";
 import { agentHelp } from "./agent.ts";
 import { htmlPage } from "./page.ts";
+import { libFile } from "./page/libs.ts";
 import { errorPage, homePage } from "./page/notice.ts";
 import { createRealm, deleteRealm, links, realmsWithStats, renameRealm } from "./realms.ts";
 
@@ -246,7 +247,9 @@ async function handle(req: Request, env: Env, owners: Owners): Promise<Response>
     return route(ctx, parts.slice(2));
   }
 
-  if (parts.length === 0) return wantsHtml(req) ? homePage(url.host) : text("realm\n");
+  const lib = parts[0] === "lib" && req.method === "GET" ? libFile(url.pathname) : null;
+  if (lib) return lib;
+  if (parts.length === 0) return wantsHtml(req) ? homePage() : text("realm\n");
   throw new HttpError(404, "not found");
 }
 
@@ -368,7 +371,7 @@ async function route(ctx: RealmCtx, p: string[]): Promise<Response> {
 }
 
 function help(ctx: Ctx): Promise<Response> | Response {
-  if (wantsHtml(ctx.req)) return "realm" in ctx && ctx.link ? htmlPage(ctx) : homePage(ctx.url.host);
+  if (wantsHtml(ctx.req)) return "realm" in ctx && ctx.link ? htmlPage(ctx) : homePage();
   return text(agentHelp(ctx), 200, "text/markdown; charset=utf-8");
 }
 

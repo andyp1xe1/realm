@@ -60,7 +60,7 @@ A link at `https://…/s/<token>` opens one realm. It can expire, run out of use
 | `read` | Listing, searching, and downloading      |
 | `full` | Everything except managing links         |
 
-A `read` link can share a selection of items instead of the whole realm. Fetched with curl, a link returns markdown instructions for what it allows. In a browser, it shows an upload page or a searchable list. The owner API is the same under `/api/realms/<id>/` with `Authorization: Bearer $REALM_TOKEN`.
+A `read` link can share a selection of items instead of the whole realm. Fetched with curl, a link returns markdown instructions for what it allows. In a browser, it shows what it shares as a feed like the app's, or a place to send things. The owner API is the same under `/api/realms/<id>/` with `Authorization: Bearer $REALM_TOKEN`.
 
 ## Limits
 

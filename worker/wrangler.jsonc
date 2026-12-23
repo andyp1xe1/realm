@@ -2,6 +2,8 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "realm",
   "main": "src/index.ts",
+  // bundles the browser libraries before every build
+  "build": { "command": "node --no-warnings scripts/libs.ts" },
   "compatibility_date": "2026-10-01",
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "realm" }],
   // no database_id: `wrangler deploy` creates the database (and the bucket) on first deploy

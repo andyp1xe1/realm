@@ -1,37 +1,58 @@
-// The script of every link's page: local times, days, paging, search, new items, the picture viewer, copying, and loading files that take a use.
+// The script every link's page starts with: helpers, local times and days, photos taking their own shape, paging, search and new items.
 import { compact } from "./compact.ts";
 
 export const BROWSE = compact(String.raw`
+const nonce = globalThis.realmNonce = document.currentScript.nonce;
 const body = document.body, base = body.dataset.base, root = document.documentElement;
 const canRead = 'read' in body.dataset, isFeed = body.classList.contains('feed'), isOne = body.classList.contains('one');
+const touch = matchMedia('(pointer:coarse)').matches;
 const $ = (id) => document.getElementById(id);
+const all = (q, from = document) => [...from.querySelectorAll(q)];
 const make = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const say = (t) => { $('say').textContent = ''; setTimeout(() => { $('say').textContent = t; }, 50); };
+const SVG = 'http://www.w3.org/2000/svg';
+const icon = (name) => {
+  const s = document.createElementNS(SVG, 'svg'), u = document.createElementNS(SVG, 'use');
+  s.setAttribute('aria-hidden', 'true');
+  u.setAttribute('href', '#i-' + name);
+  s.append(u);
+  return s;
+};
 const filter = { q: new URLSearchParams(location.search).get('q') || '', kind: new URLSearchParams(location.search).get('kind') || '' };
 let ended = false;
 body.classList.add('js');
 
-const PROBLEMS = {
-  0: "Can't reach the server. Check your connection and try again.",
-  403: "This link doesn't allow that.",
-  404: 'This is gone. It was deleted, or the link stopped working.',
-  410: 'This link has been used up.',
-  413: "There isn't enough room left on this link.",
-};
+function say(t) {
+  $('say').textContent = '';
+  setTimeout(() => { $('say').textContent = t; }, 50);
+}
+let toasting;
+function toast(t) {
+  let p = $('toast');
+  if (!p) { p = make('p', { id: 'toast', popover: 'manual' }); body.append(p); }
+  p.textContent = t;
+  p.hidePopover?.();
+  p.showPopover?.();
+  clearTimeout(toasting);
+  toasting = setTimeout(() => p.hidePopover?.(), 2500);
+  say(t);
+}
+
+const PROBLEMS = { 0: 'No connection', 403: 'Not allowed', 404: "It's gone", 410: 'Link used up', 413: 'No room left' };
 function problem(status) {
-  const e = new Error(PROBLEMS[status] || 'The server had a problem. Try again.');
+  const e = new Error(PROBLEMS[status] || 'Server error');
   e.status = status;
   return e;
 }
+const isEnd = (e) => e.status === 404 || e.status === 410;
 async function ask(url, options) {
   let r;
-  try { r = await fetch(url, options); } catch { throw problem(0); }
+  try { r = await fetch(url, options); } catch (e) { throw e.name === 'AbortError' ? e : problem(0); }
   if (!r.ok) throw problem(r.status);
   return r;
 }
 async function part(params) {
-  const all = Object.entries({ ...filter, ...params }).filter(([, v]) => v);
-  const r = await ask(base + '?part&' + new URLSearchParams(all), { headers: { accept: 'text/html' } });
+  const set = Object.entries({ ...filter, ...params }).filter(([, v]) => v);
+  const r = await ask(base + '?part&' + new URLSearchParams(set), { headers: { accept: 'text/html' } });
   return new DOMParser().parseFromString(await r.text(), 'text/html').body.firstElementChild;
 }
 
@@ -41,54 +62,131 @@ function size(n) {
   while (n >= 1024 && i < 3) { n /= 1024; i++; }
   return (i ? n.toFixed(1) : n) + ' ' + units[i];
 }
+const clock = (s) => {
+  if (!isFinite(s)) return '';
+  s = Math.floor(s + 0.05);
+  const m = Math.floor(s / 60), h = Math.floor(m / 60), two = (n) => String(n).padStart(2, '0');
+  return (h ? h + ':' + two(m % 60) : m) + ':' + two(s % 60);
+};
 function day(d) {
   const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
   const ago = Math.ceil((midnight - d) / 864e5);
-  if (ago <= 0) return 'Today';
+  if (ago === 0) return 'Today';
   if (ago === 1) return 'Yesterday';
   const year = d.getFullYear() === midnight.getFullYear() ? {} : { year: 'numeric' };
-  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...year });
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...year });
 }
-function tidy() {
-  for (const t of document.querySelectorAll('time:not([title])')) {
-    const d = new Date(t.dateTime), full = 'full' in t.dataset || isOne;
-    t.title = d.toLocaleString();
-    t.textContent = full
-      ? d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-      : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  }
-  for (const h of document.querySelectorAll('.day')) h.remove();
-  let last = isOne ? null : '';
-  for (const a of document.querySelectorAll('#list>article')) {
-    const name = day(new Date(a.querySelector('time').dateTime));
-    if (last !== null && name !== last) a.before(make('h2', { className: 'day', textContent: name }));
-    if (last !== null) last = name;
-  }
-  for (const p of document.querySelectorAll('.text p:not([data-seen])')) {
-    p.dataset.seen = '';
-    if (p.scrollHeight > p.clientHeight + 4) p.after(make('button', { type: 'button', className: 'more', textContent: 'Show all' }));
-  }
-  for (const m of document.querySelectorAll('#list :is(video,audio)[preload=none]')) near.observe(m);
-  for (const i of document.querySelectorAll('.pic img')) if (i.complete && i.src && !i.naturalWidth) broken(i);
+const hour = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** What a look inside a file told, kept so that it's done once: its proportions, length and waveform. */
+const LOOKS = 'realm-looks';
+let looks = {};
+try { looks = JSON.parse(localStorage.getItem(LOOKS)) || {}; } catch {}
+function learn(id, facts) {
+  if (!id) return;
+  const known = { ...looks[id], ...facts };
+  delete looks[id];
+  looks[id] = known;
+  for (const old of Object.keys(looks).slice(0, -400)) delete looks[old];
+  try { localStorage.setItem(LOOKS, JSON.stringify(looks)); } catch {}
 }
-const near = new IntersectionObserver((seen) => {
-  for (const { target, isIntersecting } of seen) if (isIntersecting) { near.unobserve(target); target.preload = 'metadata'; }
-}, { rootMargin: '300px' });
 
 const atEnd = () => root.scrollHeight - innerHeight - scrollY < 160;
 const toEnd = (behavior = 'instant') => scrollTo({ top: root.scrollHeight, behavior });
+function steady(change) {
+  const follow = isFeed && atEnd(), top = document.querySelector('header').offsetHeight;
+  const anchor = all('#list>article').find((a) => a.getBoundingClientRect().bottom > top);
+  const was = anchor?.getBoundingClientRect().top;
+  change();
+  if (follow) toEnd(); else if (anchor?.isConnected) scrollBy({ top: anchor.getBoundingClientRect().top - was, behavior: 'instant' });
+}
+function proportion(frame, w, h) {
+  frame.closest('.card').style.setProperty('--r', Math.min(2, Math.max(0.5, w / h)).toFixed(4));
+  frame.classList.toggle('small', w < 300);
+}
+function shape(frame, w, h) {
+  const id = frame.closest('article').dataset.id, known = looks[id];
+  if (known?.w !== w || known?.h !== h) learn(id, { w, h });
+  steady(() => proportion(frame, w, h));
+}
+function unshowable(media) {
+  const frame = media.closest('.frame'), article = frame.closest('article');
+  if (!article.dataset.id || frame.classList.contains('waits')) return;
+  frame.classList.add('waits');
+  frame.dataset.do = 'get';
+  frame.ariaLabel = 'Download ' + article.dataset.called;
+  frame.replaceChildren(make('span', { className: 'round' }, icon('down')), make('span', { className: 'pill length', textContent: size(+article.dataset.size) }));
+}
+function fit(frame) {
+  const known = looks[frame.closest('article').dataset.id], img = frame.querySelector('img'), film = frame.querySelector('video');
+  if (known?.w) proportion(frame, known.w, known.h);
+  const done = () => frame.classList.add('ready');
+  if (img) {
+    const show = () => { shape(frame, img.naturalWidth, img.naturalHeight); done(); };
+    if (img.complete && img.naturalWidth) show(); else if (img.complete && img.src && img.loading !== 'lazy') unshowable(img);
+    else { img.onload = show; img.onerror = () => unshowable(img); }
+  }
+  if (film) {
+    if (known?.d) frame.querySelector('.length').textContent = clock(known.d);
+    film.onloadedmetadata = () => {
+      if (film.videoWidth) shape(frame, film.videoWidth, film.videoHeight);
+      if (isFinite(film.duration)) { frame.querySelector('.length').textContent = clock(film.duration); learn(frame.closest('article').dataset.id, { d: film.duration }); }
+    };
+    film.onloadeddata = done;
+    film.onerror = () => unshowable(film);
+    if (film.readyState) film.onloadedmetadata();
+    if (film.readyState > 1) done();
+    near.observe(frame);
+    if (!calm && !('counted' in frame.closest('article').dataset)) watching.observe(frame);
+  }
+}
+const near = new IntersectionObserver((seen) => {
+  for (const { target, isIntersecting } of seen) {
+    if (!isIntersecting) continue;
+    near.unobserve(target);
+    const film = target.querySelector('video');
+    if (film) film.preload = 'metadata'; else listen(target.closest('article')).catch(() => {});
+  }
+}, { rootMargin: '400px' });
+
+function tidy() {
+  for (const t of all('time:not([title])')) {
+    const d = new Date(t.dateTime);
+    t.title = d.toLocaleString();
+    t.textContent = 'day' in t.dataset ? (day(d) === 'Today' ? hour(d) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })) : hour(d);
+  }
+  for (const h of all('.day')) h.remove();
+  let last = '';
+  if (!isOne) for (const a of all('#list>article')) {
+    const name = day(new Date(a.querySelector('time').dateTime));
+    if (name !== last) a.before(make('h2', { className: 'day', textContent: name }));
+    last = name;
+  }
+  for (const a of all('article:not([data-seen])')) {
+    a.dataset.seen = '';
+    const text = a.querySelector('.text');
+    if (text && !isOne && text.scrollHeight > 560) {
+      const more = make('button', { type: 'button', className: 'more', textContent: 'More' });
+      more.dataset.do = 'more';
+      text.classList.add('long');
+      text.querySelector('p').after(more);
+    }
+    const frame = a.querySelector('.frame:not(.waits)'), sound = a.querySelector('.sound');
+    if (frame) fit(frame);
+    if (sound && !sound.querySelector('[data-do=load]')) { facts(a); near.observe(sound); }
+  }
+}
+
 function place(article) {
   const list = $('list'), id = article.dataset.id;
-  const same = [...list.children].find((a) => a.dataset.id === id);
-  if (same) return false;
-  const before = [...list.querySelectorAll('article')].reverse().find((a) => a.dataset.id < id);
+  if ([...list.children].some((a) => a.dataset.id === id)) return false;
+  const before = all('article', list).reverse().find((a) => a.dataset.id < id);
   if (before) before.after(article);
   else if ($('older')) $('older').after(article);
   else list.prepend(article);
   list.querySelector('.empty')?.remove();
   return true;
 }
-
 async function older() {
   const link = $('older');
   if (!link || link.ariaBusy === 'true') return;
@@ -103,12 +201,12 @@ async function older() {
     if ($('older')) above.observe($('older'));
   } catch (e) {
     link.ariaBusy = null;
-    link.textContent = 'Try again to show older';
-    say(e.message);
-    if (e.status === 404 || e.status === 410) end(e);
+    link.classList.add('failed');
+    link.textContent = 'Try again';
+    if (isEnd(e)) end(e);
   }
 }
-const above = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) older(); }, { rootMargin: '800px 0px 0px' });
+const above = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) older(); }, { rootMargin: '1000px 0px 0px' });
 
 let turn = 0;
 async function show(change) {
@@ -117,61 +215,50 @@ async function show(change) {
   try {
     const got = await part({});
     if (mine !== turn) return;
+    hush();
     $('list').replaceWith(got);
   } catch (e) {
     if (mine === turn) Object.assign(filter, was);
-    return e.status === 404 || e.status === 410 ? end(e) : notice(e.message);
+    return isEnd(e) ? end(e) : toast(e.message);
   }
-  if (!ended) notice('');
   const set = new URLSearchParams(Object.entries(filter).filter(([, v]) => v)).toString();
   history.replaceState(null, '', set ? '?' + set : location.pathname);
-  for (const c of document.querySelectorAll('.chips a')) {
+  for (const c of all('.chips a')) {
     if (c.dataset.kind === filter.kind) c.setAttribute('aria-current', 'true'); else c.removeAttribute('aria-current');
     c.href = '?' + new URLSearchParams(Object.entries({ q: filter.q, kind: c.dataset.kind }).filter(([, v]) => v));
   }
   if ($('find') && document.activeElement !== $('find').q) $('find').q.value = filter.q;
-  $('fresh') && ($('fresh').hidden = true);
+  if ($('fresh')) $('fresh').hidden = true;
   tidy();
   if (isFeed) toEnd();
   if ($('older')) above.observe($('older'));
-  const n = document.querySelectorAll('#list>article').length;
-  say(n ? n + ($('older') ? ' or more' : '') + (n === 1 ? ' item' : ' items') : 'Nothing matches');
-}
-function notice(t) {
-  let p = $('trouble');
-  if (!t) return p?.remove();
-  if (!p) {
-    p = make('p', { id: 'trouble' });
-    p.setAttribute('role', 'alert');
-    document.querySelector('header>div').append(p);
-  }
-  p.textContent = t;
+  const n = all('#list>article').length;
+  say(n ? n + ($('older') ? ' or more' : '') + (n === 1 ? ' item' : ' items') : 'Nothing found');
 }
 function end(e) {
   if (ended) return;
   ended = true;
   body.classList.add('ended');
-  $('limits').hidden = true;
-  notice(e.status !== 410 ? 'This link has stopped working. Ask whoever sent it to you for a new one.'
-    : canRead ? "This link is used up now. What you've opened stays here until you close the page."
-    : "This link is used up now, so you can't send anything more.");
+  document.querySelector('header').classList.remove('skip');
+  $('limits').textContent = e.status === 410 ? 'Link used up' : 'This link stopped working';
+  $('limits').setAttribute('role', 'alert');
 }
-
+const tell = (e) => (e.status === 410 ? end(e) : toast(e.message));
 async function poll() {
-  if (ended || document.hidden || !isFeed || !canRead) return;
+  if (ended || document.hidden || !isFeed) return;
   const list = $('list');
   try {
     const got = await part({ since: list.dataset.since });
     if (!list.isConnected) return;
     const follow = atEnd();
-    const added = [...got.querySelectorAll('article')].filter(place).length;
+    const added = all('article', got).filter(place).length;
     if (got.dataset.since) list.dataset.since = got.dataset.since;
     if (!added) return;
     tidy();
     if (follow) toEnd('smooth'); else $('fresh').hidden = false;
     say(added === 1 ? 'One new item' : added + ' new items');
   } catch (e) {
-    if (e.status === 404 || e.status === 410) end(e);
+    if (isEnd(e)) end(e);
   }
 }
 async function budget(took) {
@@ -183,169 +270,49 @@ async function budget(took) {
     if ($('room')) $('room').textContent = size(Math.max(0, i.bytes_left));
     body.dataset.room = i.bytes_left ?? '';
   } catch (e) {
-    if (e.status === 404 || e.status === 410) end(e);
+    if (isEnd(e)) end(e);
   }
 }
-
-function oops(article, t) {
-  article.querySelector('.card>.oops')?.remove();
-  if (!t) return;
-  article.querySelector('.card').append(make('p', { className: 'oops', textContent: t }));
-  say(t);
-}
-function broken(img) {
-  const article = img.closest('article');
-  if (!article) return;
-  img.closest('.pic').replaceWith(make('div', { className: 'pic unshown', textContent: "This browser can't show " + article.dataset.name + '. Download it to open it.' }));
-}
-addEventListener('error', (e) => {
-  if (e.target.matches?.('.pic img')) broken(e.target);
-  if (e.target.matches?.('article :is(video,audio)')) oops(e.target.closest('article'), "This can't be played here. Download it to open it.");
-}, true);
-addEventListener('play', (e) => {
-  for (const m of document.querySelectorAll('video,audio')) if (m !== e.target) m.pause();
-}, true);
 
 function linkify(text) {
   return text.split(/(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]])/).map((t, i) => i % 2 ? make('a', { href: t, rel: 'noreferrer', target: '_blank', textContent: t }) : t);
 }
-async function load(link) {
-  const article = link.closest('article'), { kind, name, size: total } = article.dataset, label = link.textContent;
-  link.ariaBusy = 'true';
-  oops(article, '');
-  try {
-    const r = await ask(link.href);
-    const reader = r.body.getReader(), chunks = [];
-    for (let n = 0; ;) {
-      const { done, value } = await reader.read().catch(() => { throw problem(0); });
-      if (done) break;
-      chunks.push(value);
-      n += value.length;
-      if (+total) link.textContent = Math.min(100, Math.round(100 * n / total)) + '%';
-    }
-    const blob = new Blob(chunks, { type: r.headers.get('content-type') });
-    const card = article.querySelector('.card');
-    if (kind === 'note' || kind === 'link') {
-      card.replaceChildren(make('div', { className: 'text' }, make('p', {}, ...linkify(await blob.text()))));
-      const copy = make('button', { type: 'button', textContent: 'Copy' });
-      copy.dataset.do = 'copy';
-      article.querySelector('.meta').append(copy);
-      copy.focus();
-    } else {
-      const src = URL.createObjectURL(blob);
-      const save = article.querySelector('[data-do=download]');
-      Object.assign(save, { href: src, download: name, className: '' });
-      article.querySelector('.meta').append(save);
-      link.parentElement.remove();
-      let shown;
-      if (kind === 'image') {
-        shown = make('button', { type: 'button', className: 'pic' }, make('img', { src, alt: name }));
-        shown.dataset.do = 'view';
-        shown.ariaLabel = 'Open picture ' + name;
-        card.querySelector('.file').replaceWith(shown);
-      } else {
-        shown = make(kind, { src, controls: true, playsInline: true, ariaLabel: name });
-        if (kind === 'video') card.prepend(shown); else card.querySelector('.file').after(shown);
-        shown.play().catch(() => {});
-      }
-      shown.focus();
-    }
-    tidy();
-    budget(true);
-  } catch (e) {
-    link.textContent = label;
-    link.ariaBusy = null;
-    oops(article, e.message);
-    budget(false);
-  }
-}
-
-async function copy(button) {
-  const p = button.closest('article').querySelector('.text p');
-  let done = true;
-  try { await navigator.clipboard.writeText(p.textContent); } catch {
-    getSelection().selectAllChildren(p);
-    done = document.execCommand('copy');
-  }
-  button.textContent = done ? 'Copied' : 'Press Ctrl+C';
-  say(done ? 'Copied' : 'The text is selected. Press Ctrl+C to copy it.');
-  setTimeout(() => { button.textContent = 'Copy'; }, 2000);
-}
-
-const viewer = $('viewer');
-let shown = null;
-const pictures = () => [...document.querySelectorAll('#list .pic:not(.unshown)')];
-function view(pic) {
-  shown = pic;
-  const article = pic.closest('article'), save = article.querySelector('[data-do=download]'), all = pictures(), at = all.indexOf(pic);
-  viewer.classList.remove('full');
-  $('vzoom').ariaPressed = 'false';
-  $('vimg').src = pic.querySelector('img').src;
-  $('vimg').alt = $('vname').textContent = article.dataset.name;
-  $('vsave').href = save.href;
-  if (save.download) $('vsave').download = save.download; else $('vsave').removeAttribute('download');
-  $('vprev').hidden = at === 0;
-  $('vnext').hidden = at === all.length - 1;
-  if (!viewer.open) viewer.showModal();
-}
-function step(by) {
-  const next = pictures()[pictures().indexOf(shown) + by];
-  if (!next) return;
-  view(next);
-  if (document.activeElement === body || document.activeElement.hidden) $('vclose').focus();
-}
-function zoom() {
-  $('vzoom').ariaPressed = String(viewer.classList.toggle('full'));
-}
-if (viewer) {
-  $('vprev').onclick = () => step(-1);
-  $('vnext').onclick = () => step(1);
-  $('vclose').onclick = () => viewer.close();
-  $('vzoom').onclick = $('vimg').onclick = zoom;
-  viewer.onclick = (e) => { if (e.target.matches('.stage')) viewer.close(); };
-  viewer.onkeydown = (e) => { if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); };
-  viewer.onclose = () => { shown?.scrollIntoView({ block: 'nearest' }); shown?.focus({ preventScroll: true }); };
-}
 
 const actions = {
-  view, load, copy,
+  more: (b) => {
+    const open = b.parentElement.classList.toggle('whole');
+    b.textContent = open ? 'Less' : 'More';
+    if (!open) b.closest('article').scrollIntoView({ block: 'nearest' });
+  },
   kind: (a) => show({ kind: a.dataset.kind }),
   all: () => show({ q: '', kind: '' }),
-  download: (a) => { if (!a.download) setTimeout(budget, 1500, true); },
 };
-addEventListener('click', (e) => {
-  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  const hit = e.target.closest('[data-do],#older,.more,.file');
-  if (!hit) return;
-  if (hit.id === 'older') { e.preventDefault(); return older(); }
-  if (hit.matches('.more')) {
-    const open = hit.parentElement.classList.toggle('whole');
-    hit.textContent = open ? 'Show less' : 'Show all';
-    if (!open) hit.closest('article').scrollIntoView({ block: 'nearest' });
-    return;
+function start() {
+  addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const hit = e.target.closest('[data-do],#older');
+    if (!hit && !e.target.closest('a,button,input')) e.target.closest('.file,.sound:not(:has(.ready))')?.querySelector('.round').click();
+    if (!hit) return;
+    e.preventDefault();
+    if (hit.id === 'older') older(); else actions[hit.dataset.do]?.(hit, e);
+  });
+  if ($('find')) {
+    let wait;
+    const q = $('find').q, search = () => { clearTimeout(wait); show({ q: q.value.trim() }); };
+    $('find').onsubmit = (e) => { e.preventDefault(); search(); };
+    q.oninput = () => { clearTimeout(wait); wait = setTimeout(search, 250); };
+    document.querySelector('.find').ontoggle = (e) => { if (e.target.open) q.focus(); else if (filter.q || filter.kind) show({ q: '', kind: '' }); };
   }
-  if (hit.matches('.file')) {
-    const media = hit.parentElement.querySelector('video,audio');
-    if (media) media.paused ? media.play().catch(() => {}) : media.pause();
-    return;
+  if ($('fresh')) {
+    $('fresh').onclick = () => { $('fresh').hidden = true; toEnd('smooth'); };
+    addEventListener('scroll', () => { if (atEnd()) $('fresh').hidden = true; }, { passive: true });
   }
-  const name = hit.dataset.do;
-  if (name !== 'download') e.preventDefault();
-  actions[name]?.(hit);
-});
-if ($('find')) {
-  let wait;
-  $('find').onsubmit = (e) => { e.preventDefault(); clearTimeout(wait); show({ q: $('find').q.value.trim() }); };
-  $('find').q.oninput = () => { clearTimeout(wait); wait = setTimeout(() => show({ q: $('find').q.value.trim() }), 250); };
-  document.querySelector('.find').ontoggle = (e) => { if (e.target.open) $('find').q.focus(); else if (filter.q || filter.kind) show({ q: '', kind: '' }); };
-}
-if ($('fresh')) {
-  $('fresh').onclick = () => { $('fresh').hidden = true; toEnd('smooth'); };
-  addEventListener('scroll', () => { if (atEnd()) $('fresh').hidden = true; }, { passive: true });
-}
-
-tidy();
-if (isFeed) {
+  tidy();
+  setTimeout(() => {
+    if (document.querySelector('.frame[data-do=view]')) lib('photo').catch(() => {});
+    if (document.querySelector('.frame[data-do=view] video')) lib('film').catch(() => {});
+  }, 1500);
+  if (!isFeed) return;
   history.scrollRestoration = 'manual';
   toEnd();
   if ($('older')) above.observe($('older'));

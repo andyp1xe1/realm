@@ -77,19 +77,19 @@ test("names, captions, notes, labels and searches from people never become marku
   assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
 });
 
-test("a link that was edited into something else is not opened as one", async () => {
+test("a link that was edited into something else is not shown as one", async () => {
   const { call } = setup();
   const { id } = await note(call, "https://example.com/a?b=1&c=2");
   assert.match(
     (await open(call, { items: [id] })).html,
-    /<a href="https:\/\/example\.com\/a\?b=1&amp;c=2"[^>]*>Open<\/a>/,
+    /<a class=site href="[^"]+"[^>]*>example\.com<\/a><p><a href="https:\/\/example\.com\/a\?b=1&amp;c=2"/,
   );
   await call(`/api/realms/main/items/${id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: '{"text":"javascript:alert(1)"}',
   });
-  assert.doesNotMatch((await open(call, { items: [id] })).html, /href="javascript/);
+  assert.doesNotMatch((await open(call, { items: [id] })).html, /href="javascript|class=site/);
 });
 
 test("pages run only their own script, and it parses", async () => {
@@ -143,8 +143,8 @@ test("a link to one item is a page in a browser and the item itself to everythin
   const f = await (await put(call, "/api/realms/main/files/a.mp3", "mp3!", "audio/mpeg")).json();
   const { path, res, html } = await open(call, { items: [f.id] });
   assert.match(res.headers.get("content-type")!, /text\/html/);
-  assert.match(html, /<h1>a\.mp3<\/h1>/);
-  assert.match(html, /<audio src="[^"]+\/raw" controls/);
+  assert.match(html, /<h1 class=skip>a\.mp3<\/h1>/);
+  assert.match(html, /class="row sound"><a class=round href="[^"]+\/raw" data-do=play/);
   assert.equal(await (await call(path)).text(), "mp3!");
   assert.equal(await (await call(path, { headers: { accept: "image/avif,*/*;q=0.8" } })).text(), "mp3!");
   assert.equal(await (await call(`${path}?dl`, HTML)).text(), "mp3!");
@@ -156,7 +156,7 @@ test("each scope offers only what it allows", async () => {
   const read = (await open(call, { scope: "read" })).html;
   const full = (await open(call, { scope: "full" })).html;
   const drop = (await open(call, { scope: "drop" })).html;
-  const has = (html: string) => [/<textarea/, /<button[^>]*data-do=delete/, /<article/].map((r) => r.test(html));
+  const has = (html: string) => [/<textarea/, /<article[^>]* data-edits/, /<article/].map((r) => r.test(html));
   assert.deepEqual(has(read), [false, false, true]);
   assert.deepEqual(has(full), [true, true, true]);
   assert.deepEqual(has(drop), [true, false, false]);
@@ -171,8 +171,8 @@ test("people get a page for dead links and bare addresses; programs get what the
   for (const [path, status, says] of [
     ["/s/nope", 404, /This link doesn't work/],
     [usedPath, 410, /used up/],
-    ["/nowhere", 404, /nothing at this address/],
-    ["/", 200, /private realm server/],
+    ["/nowhere", 404, /Nothing here/],
+    ["/", 200, /Notes and files on your own server/],
   ] as const) {
     const res = await call(path, HTML);
     assert.equal(res.status, status, path);
@@ -185,6 +185,36 @@ test("people get a page for dead links and bare addresses; programs get what the
   const api = await call("/api/info", { auth: false, ...HTML });
   assert.deepEqual([api.status, await api.json()], [401, { error: "bad token" }]);
   assert.match(await (await call("/api")).text(), /owner access/);
+});
+
+test("libraries come from this server, by names that change with their content", async () => {
+  const { call } = setup();
+  const { res, html } = await open(call, { scope: "read" });
+  assert.match(res.headers.get("content-security-policy")!, /script-src 'nonce-[^']+' https:\/\/realm\.test\/lib\/;/);
+  const paths: string[] = JSON.parse(html.match(/data-libs="([^"]+)"/)![1].replaceAll("&quot;", '"')) as never;
+  for (const path of Object.values(paths)) {
+    const lib = await call(path);
+    assert.equal(lib.status, 200);
+    assert.match(lib.headers.get("content-type")!, /^text\/javascript/);
+    assert.match(lib.headers.get("cache-control")!, /immutable/);
+    assert.doesNotMatch(await lib.text(), /<style>/);
+  }
+  assert.equal((await call("/lib/film-000000000000.js")).status, 404);
+});
+
+test("names a camera or a recorder made up are left out, and names people gave are kept", async () => {
+  const { call } = setup();
+  for (const [name, shown] of [
+    ["voice_20261030_1142.m4a", false],
+    ["AUD-20261223-WA0004.mp3", false],
+    ["Recording (3).m4a", false],
+    ["Fado de Alfama.mp3", true],
+    ["Voices of spring.mp3", true],
+  ] as const) {
+    const f = await (await put(call, `/api/realms/main/files/${encodeURIComponent(name)}`, "x", "audio/mpeg")).json();
+    const { html } = await open(call, { items: [f.id] });
+    assert.equal(html.includes(`<b>${name.replace(/\.\w+$/, "")}</b>`), shown, name);
+  }
 });
 
 test("raw notes can't be sniffed into a page", async () => {
