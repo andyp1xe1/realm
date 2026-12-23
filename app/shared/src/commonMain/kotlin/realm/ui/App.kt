@@ -72,6 +72,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import realm.Filter
@@ -88,12 +91,8 @@ fun App(platform: Platform, modifier: Modifier = Modifier) {
         val model = home.model
         val snackbar = remember { SnackbarHostState() }
 
-        LaunchedEffect(home.message, model?.message) {
-            (home.message ?: model?.message)?.let {
-                home.message = null
-                model?.message = null
-                snackbar.showSnackbar(it)
-            }
+        Messages(snackbar, message = { home.message ?: home.model?.message }) {
+            if (home.message != null) home.message = null else home.model?.message = null
         }
 
         Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -122,12 +121,13 @@ fun App(platform: Platform, modifier: Modifier = Modifier) {
     }
 }
 
-/** The current realm's feed, or the tab overview, under one shared top bar. */
+/** The current realm's feed, or the tab overview, under one shared top bar. Back goes from the feed to the overview, and from there out. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Tabs(home: Home, modifier: Modifier = Modifier) {
     val current = home.openKey.takeUnless { home.showingTabs || home.model == null }
     val open = current?.let { k -> home.spaces.firstOrNull { it.key == k } }
+    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = open != null) { home.showTabs() }
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         TopBar(
             title = open?.name,
@@ -168,6 +168,7 @@ fun Tabs(home: Home, modifier: Modifier = Modifier) {
 /** One realm's feed, below the top bar. */
 @Composable
 fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
+    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = model.searching) { model.closeSearch() }
     LaunchedEffect(model) { if (model.isOwner) model.loadLinks() }
     LaunchedEffect(model.query, model.filter) {
         if (model.query.isNotEmpty()) delay(250)

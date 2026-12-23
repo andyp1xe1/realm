@@ -66,9 +66,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.delay
 import realm.Home
 import realm.Incoming
@@ -89,7 +86,6 @@ fun Grid(home: Home, modifier: Modifier = Modifier) {
         val key = home.fresh ?: return@LaunchedEffect
         gridIndexOf(key)?.let { grid.animateScrollToItem(it) }
     }
-    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = home.open != null) { home.hideTabs() }
 
     Column(modifier.widthIn(max = PageWidth).fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(2.dp)) {
