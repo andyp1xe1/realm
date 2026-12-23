@@ -227,7 +227,12 @@ export async function raw(ctx: RealmCtx, id: string): Promise<Response> {
   if (!item.key) {
     if (!head) await consume(ctx);
     return new Response(head ? null : item.text, {
-      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, max-age=0" },
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "private, max-age=0",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": `${CSP}; sandbox`,
+      },
     });
   }
 
@@ -268,7 +273,7 @@ export async function raw(ctx: RealmCtx, id: string): Promise<Response> {
 
 function fileHeaders(ctx: RealmCtx, item: Item, size: number, etag: string): Headers {
   const mime = item.mime || "";
-  const dl = ctx.url.searchParams.has("dl") || !INLINE.test(mime);
+  const dl = ctx.url.searchParams.has("dl") || !opensInline(mime);
   const h = new Headers({
     "content-type": item.mime || "application/octet-stream",
     "content-length": String(size),
@@ -286,6 +291,9 @@ const CSP = "default-src 'none'; style-src 'unsafe-inline'";
 
 const INLINE =
   /^(image\/(png|jpeg|gif|webp|avif|heic|bmp)|audio\/[\w.+-]+|video\/[\w.+-]+|text\/plain|application\/pdf)$/;
+
+/** Whether a browser shows a file of this type itself, rather than downloading it. */
+export const opensInline = (mime: string) => INLINE.test(mime);
 
 function requireLength(req: Request): number {
   const n = Number(req.headers.get("content-length"));
