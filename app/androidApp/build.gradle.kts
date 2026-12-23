@@ -66,4 +66,5 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.media3.exoplayer)
 }

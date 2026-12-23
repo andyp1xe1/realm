@@ -1,5 +1,9 @@
 package realm.desktop
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.window.WindowPlacement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +20,8 @@ import realm.jvm.FileStore
 import realm.jvm.JFile
 import realm.jvm.awaitRedirect
 import realm.jvm.download
+import realm.jvm.fileNameOf
+import realm.jvm.openedFile
 import realm.jvm.uniqueFile
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -28,6 +34,7 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -121,7 +128,7 @@ class DesktopPlatform : Platform {
     override suspend fun save(url: String, auth: String?, name: String): String = withContext(Dispatchers.IO) {
         val home = File(System.getProperty("user.home"))
         val dir = File(home, "Downloads").takeIf { it.isDirectory } ?: home
-        val dest = uniqueFile(dir, name)
+        val dest = uniqueFile(dir, fileNameOf(name))
         download(url, auth, dest)
         "Saved to ${dest.path.replaceFirst(home.path, "~")}"
     }
@@ -135,12 +142,32 @@ class DesktopPlatform : Platform {
         return back
     }
 
-    override suspend fun open(url: String, auth: String?, name: String) = withContext(Dispatchers.IO) {
-        val file = File(tmp(), "open/${url.hashCode().toUInt()}/$name")
-        if (!file.exists()) download(url, auth, file)
+    override suspend fun open(url: String, auth: String?, name: String, mime: String?, progress: (Float) -> Unit) =
+        withContext(Dispatchers.IO) {
+            val file = openedFile(File(tmp(), OPENED), url, name)
+            if (!file.exists()) download(url, auth, file, progress)
+            show(file)
+        }
+
+    override suspend fun open(file: LocalFile) = withContext(Dispatchers.IO) {
+        show((file as? JFile)?.file ?: throw IOException("Can't open ${file.name}"))
+    }
+
+    private fun show(file: File) {
         val canOpen = Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)
         if (!canOpen || runCatching { Desktop.getDesktop().open(file) }.isFailure) ProcessBuilder("xdg-open", file.path).start()
-        Unit
+    }
+
+    override val player = DesktopPlayer(natives = File(cacheHome(), "ffmpeg"), fetched = File(tmp(), OPENED))
+
+    @Composable
+    override fun FullScreen(wide: Boolean) {
+        val window = window as? ComposeWindow ?: return
+        DisposableEffect(window) {
+            val before = window.placement
+            window.placement = WindowPlacement.Fullscreen
+            onDispose { window.placement = before }
+        }
     }
 
     private val imageCache = DiskCache(File(cacheHome(), "images"), 300L * 1024 * 1024)
@@ -166,6 +193,9 @@ class DesktopPlatform : Platform {
     private fun tmp() = File(System.getProperty("java.io.tmpdir"), "realm").apply { mkdirs() }
     private fun stamp() = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
 }
+
+/** The temp folder for files downloaded to be opened or played. */
+private const val OPENED = "open"
 
 /** Where the desktop app keeps its settings on [osName], given the user's [home] and environment. */
 internal fun configHome(

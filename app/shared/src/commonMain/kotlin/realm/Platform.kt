@@ -1,5 +1,6 @@
 package realm
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.Flow
 
@@ -34,8 +35,20 @@ interface Platform : Browser {
     /** Downloads into the user's downloads folder; returns a short message for the user. */
     suspend fun save(url: String, auth: String?, name: String): String
 
-    /** Downloads to a temp place and opens it with the system's default app. */
-    suspend fun open(url: String, auth: String?, name: String)
+    /**
+     * Downloads to a temp place, telling [progress] how far it has got from 0 to 1, and opens it with the system's
+     * default app for [mime], or for what [name] says when that's null.
+     */
+    suspend fun open(url: String, auth: String?, name: String, mime: String?, progress: (Float) -> Unit)
+
+    /** Opens a file on this device with the system's default app. */
+    suspend fun open(file: LocalFile)
+
+    val player: Player
+
+    /** While it's shown, the window it's in covers the whole screen, turned to fit a [wide] picture where the device turns. */
+    @Composable
+    fun FullScreen(wide: Boolean)
 
     fun decodeImage(bytes: ByteArray, maxSize: Int): ImageBitmap?
 
@@ -70,9 +83,12 @@ sealed interface Incoming {
     data class Text(val text: String) : Incoming
 }
 
+/** The device's side of a recording. It ends once, by [stop] or [cancel], and [Take] sees that nothing is asked of it after. */
 interface Recording {
     /** Peak level 0..1 since the last call. */
     fun level(): Float
+
+    /** The recording as a file, or null if there's nothing in it. */
     suspend fun stop(): LocalFile?
     fun cancel()
 }

@@ -17,6 +17,7 @@ import io.ktor.http.encodeURLPathPart
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -67,7 +68,7 @@ suspend fun Api.upload(file: LocalFile, caption: String?, progress: (Float) -> U
                     setBody(Parts(parts))
                 }.ok().body<Item>()
             } catch (e: Throwable) {
-                runCatching { http.delete("$base/uploads/$up") }
+                withContext(NonCancellable) { runCatching { http.delete("$base/uploads/$up") } }
                 throw e
             }
         }

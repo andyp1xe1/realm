@@ -1,13 +1,9 @@
 package realm.ui
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,14 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.outlined.Audiotrack
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,7 +52,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -73,12 +64,11 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import realm.Attachment
 import realm.Item
 import realm.Model
-import realm.Pending
 import realm.Platform
 import realm.Row
-import realm.humanSize
 
 @Composable
 fun Feed(model: Model, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp, onShare: () -> Unit = {}) {
@@ -91,6 +81,8 @@ fun Feed(model: Model, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp, 
             info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 6
         }
     }
+    Viewer(model)
+
     LaunchedEffect(nearTop, model.items.size) { if (nearTop) model.loadMore() }
 
     val newest = model.items.firstOrNull()?.id
@@ -142,20 +134,43 @@ private fun metaText(item: Item, platform: Platform) = buildString {
     item.src?.takeIf { it != platform.name }?.let { append(" · ").append(it) }
 }
 
-@Composable
-private fun ItemBody(item: Item, image: ImageBitmap?) {
-    val name = item.name
-    when {
-        isInlineImage(item) -> ImageContent(item, image)
+/** What's going on with [a], one of [model]'s; without a model, only its [image]. */
+private fun lookOf(a: Attachment.Posted, image: ImageBitmap?, model: Model?) = Look(
+    image,
+    coming = model == null || (model.attachments.streams && isInlineImage(a.item)),
+    playback = model?.attachments?.playback(a),
+    player = model?.platform?.player,
+    moving = model?.attachments?.opening(a),
+)
 
-        name != null -> Column {
-            FileRow(name, fileDetails(item.size, name)) { KindIcon(item.kind, item.mime) }
-            Caption(item.text)
+/** Without [model], as in a tab's tile, it's a still picture of the item. */
+@Composable
+private fun ItemBody(item: Item, image: ImageBitmap?, model: Model? = null, onShowAll: () -> Unit = {}) {
+    when {
+        item.name != null -> Framed(item.text) {
+            val a = Attachment.Posted(item)
+            FileBody(a, lookOf(a, image, model))
         }
 
-        else -> NoteContent(item.text.orEmpty())
+        item.kind == "link" && item.text?.let(URL::matches) == true -> Row(verticalAlignment = Alignment.CenterVertically) {
+            NoteContent(item.text.orEmpty(), Modifier.weight(1f, fill = false))
+            Icon(
+                Icons.AutoMirrored.Filled.OpenInNew,
+                null,
+                Modifier.padding(end = 14.dp).size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        else -> Column {
+            NoteContent(item.text.orEmpty())
+            if (item.text.orEmpty().isLong) InlineButton("Show all", onClick = onShowAll, Modifier.padding(start = 4.dp, bottom = 4.dp))
+        }
     }
 }
+
+/** Whether the feed may cut a note this long short. */
+private val String.isLong get() = length > 800 || count { it == '\n' } > 20
 
 /** The feed as a still picture, oldest first, for tab tiles to shrink. */
 @Composable
@@ -166,7 +181,7 @@ fun FeedPicture(items: List<Item>, platform: Platform, image: (Item) -> ImageBit
             val d = platform.formatDay(item.created)
             if (d != day) DayHeader(d)
             day = d
-            Column(Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 2.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 2.dp).padding(end = MoreWidth)) {
                 Bubble { ItemBody(item, image(item)) }
                 Meta(metaText(item, platform))
             }
@@ -197,7 +212,7 @@ private fun DayHeader(day: String) {
 }
 
 @Composable
-private fun Bubble(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun Bubble(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -206,50 +221,86 @@ private fun Bubble(modifier: Modifier = Modifier, content: @Composable () -> Uni
     )
 }
 
+/** What every file's bubble shares: its [body], then its caption. */
 @Composable
-private fun Meta(
-    text: String,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-    actions: @Composable () -> Unit = {},
-) {
-    Row(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 4.dp).heightIn(min = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = color)
-        actions()
+internal fun Framed(caption: String?, body: @Composable () -> Unit) {
+    Column {
+        body()
+        if (!caption.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.widthIn(max = 340.dp)) { Caption(caption) }
+        }
     }
 }
+
+@Composable
+internal fun Meta(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)) {
+    Row(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 4.dp).heightIn(min = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
+
+/** Room beside a bubble for its menu button, which tiles leave free too, so text breaks alike in both. */
+private val MoreWidth = 48.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(item: Item, model: Model) {
     var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
-    val isFile = item.name != null
-    val tap: () -> Unit = if (isFile) ({ model.open(item) }) else ({ menu = true })
+    val files = model.attachments
+    val uris = LocalUriHandler.current
+    val file = if (item.name != null) remember(item) { Attachment.Posted(item) } else null
+    val url = item.text?.takeIf { file == null && URL.matches(it) }
+    val tap: () -> Unit = {
+        when {
+            file != null -> files.activate(file)
+            url != null -> if (runCatching { uris.openUri(url) }.isFailure) model.message = "No app can open this link"
+            item.text.orEmpty().isLong -> viewing = true
+            else -> menu = true
+        }
+    }
+    val label = when {
+        file != null -> tapLabel(file, files.playback(file))
+        url != null -> "Open link"
+        item.text.orEmpty().isLong -> "Show all"
+        else -> "More"
+    }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 2.dp)) {
-        Box {
-            Bubble(
-                Modifier
-                    .clip(MaterialTheme.shapes.medium)
-                    .pointerInput(item.id) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val e = awaitPointerEvent(PointerEventPass.Initial)
-                                if (e.type == PointerEventType.Press && e.buttons.isSecondaryPressed) {
-                                    e.changes.forEach { it.consume() }
-                                    menu = true
+    Row(Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 2.dp)) {
+        Column(Modifier.weight(1f, fill = false)) {
+            Box {
+                Bubble(
+                    Modifier
+                        .clip(MaterialTheme.shapes.medium)
+                        .pointerInput(item.id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (e.type == PointerEventType.Press && e.buttons.isSecondaryPressed) {
+                                        e.changes.forEach { it.consume() }
+                                        menu = true
+                                    }
                                 }
                             }
                         }
-                    }
-                    .combinedClickable(onClick = tap, onLongClick = { menu = true }),
-            ) {
-                if (isInlineImage(item)) LaunchedEffect(item.id) { model.loadImage(item) }
-                Changing(item) { ItemBody(it, model.image(it.id)) }
+                        .combinedClickable(onClickLabel = label, onLongClickLabel = "More", onLongClick = { menu = true }, onClick = tap),
+                ) {
+                    if (isInlineImage(item)) LaunchedEffect(item.id) { model.loadImage(item) }
+                    Changing(item) { ItemBody(it, model.image(it.id), model, onShowAll = { viewing = true }) }
+                }
+                ItemMenu(item, model, menu, onDismiss = { menu = false }, onView = { viewing = true })
             }
-            ItemMenu(item, model, menu, onDismiss = { menu = false }, onView = { viewing = true })
+            Meta(metaText(item, model.platform))
         }
-        Meta(metaText(item, model.platform))
+        IconButton(onClick = { menu = true }, Modifier.size(MoreWidth)) {
+            Icon(
+                Icons.Outlined.MoreVert,
+                "More",
+                Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
+        }
     }
 
     if (viewing) TextViewer(item.text.orEmpty(), onCopy = { model.copy(item) }) { viewing = false }
@@ -274,18 +325,18 @@ private fun linkify(text: String): AnnotatedString {
 }
 
 @Composable
-private fun NoteContent(text: String) {
+internal fun NoteContent(text: String, modifier: Modifier = Modifier) {
     Text(
         linkify(text),
         style = MaterialTheme.typography.bodyLarge,
         maxLines = 24,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 10.dp),
     )
 }
 
 @Composable
-private fun Caption(text: String?) {
+internal fun Caption(text: String?) {
     if (text.isNullOrBlank()) return
     Text(
         linkify(text),
@@ -293,129 +344,6 @@ private fun Caption(text: String?) {
         maxLines = 12,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-    )
-}
-
-@Composable
-private fun ImageContent(item: Item, image: ImageBitmap?) {
-    Column(Modifier.widthIn(max = 340.dp).fillMaxWidth()) {
-        Crossfade(image, animationSpec = tween(ARRIVE_MILLIS)) { bmp ->
-            if (bmp != null) {
-                val ratio = (bmp.width.toFloat() / bmp.height).coerceIn(0.5f, 2.5f)
-                Image(
-                    bmp,
-                    item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).aspectRatio(ratio),
-                )
-            } else {
-                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                }
-            }
-        }
-        if (!item.text.isNullOrBlank()) {
-            Spacer(Modifier.height(10.dp))
-            Caption(item.text)
-        }
-    }
-}
-
-@Composable
-private fun FileRow(
-    title: String,
-    details: String,
-    detailsColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    tile: @Composable () -> Unit,
-) {
-    Row(Modifier.padding(10.dp).widthIn(min = 220.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(42.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) { tile() }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.padding(end = 6.dp)) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            Text(details, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = detailsColor)
-        }
-    }
-}
-
-@Composable
-internal fun KindIcon(kind: String, mime: String?, modifier: Modifier = Modifier) {
-    Icon(
-        when (kind) {
-            "audio" -> Icons.Outlined.Audiotrack
-            "video" -> Icons.Outlined.Movie
-            "image" -> Icons.Outlined.Image
-            else -> if (mime?.startsWith("text/") == true) Icons.Outlined.Description else Icons.AutoMirrored.Outlined.InsertDriveFile
-        },
-        null,
-        modifier,
-        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-    )
-}
-
-private fun fileDetails(size: Long?, name: String?) =
-    listOfNotNull(humanSize(size).ifEmpty { null }, name?.substringAfterLast('.', "")?.takeIf { it.length in 1..5 }?.uppercase())
-        .joinToString(" · ")
-
-@Composable
-private fun PendingRow(p: Pending, model: Model) {
-    val failed = p.error != null
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-        Bubble(Modifier.alpha(if (failed || p.file != null) 1f else 0.6f)) {
-            val file = p.file
-            if (file == null) {
-                NoteContent(p.text.orEmpty())
-            } else {
-                Column {
-                    val size = file.size.takeIf { it > 0 }
-                    FileRow(
-                        file.name,
-                        when {
-                            failed -> p.error!!
-                            size == null -> "uploading…"
-                            else -> "${humanSize((size * p.progress).toLong())} of ${humanSize(size)}"
-                        },
-                        detailsColor = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    ) {
-                        if (failed) {
-                            Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-                        } else {
-                            val progress by animateFloatAsState(p.progress)
-                            CircularProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier.size(26.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f),
-                                gapSize = 0.dp,
-                            )
-                        }
-                    }
-                    Caption(p.caption)
-                }
-            }
-        }
-        if (failed) {
-            Meta("failed", MaterialTheme.colorScheme.error) {
-                MetaAction("retry") { model.retry(p) }
-                MetaAction("dismiss") { model.dismiss(p) }
-            }
-        } else {
-            Meta("sending…")
-        }
-    }
-}
-
-@Composable
-private fun MetaAction(label: String, onClick: () -> Unit) {
-    Text(
-        " · $label",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.clickable(onClick = onClick),
     )
 }
 

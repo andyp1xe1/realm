@@ -6,7 +6,8 @@ let
     libGL # Skiko (Compose's renderer)
     libx11 libxext libxrender libxi libxtst libxrandr libxcursor libxkbcommon # AWT window, input
     fontconfig freetype # text
-    alsa-lib # javax.sound: voice recording
+    alsa-lib # javax.sound: voice recording and playback
+    udev stdenv.cc.cc.lib # FFmpeg: playback
   ];
 in
 pkgs.mkShell {

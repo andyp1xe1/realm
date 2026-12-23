@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -34,6 +35,7 @@ enum class Filter(val label: String, val kinds: List<String>) {
 class Pending(val key: Int, val text: String?, val file: LocalFile?, val caption: String?) {
     var progress by mutableFloatStateOf(0f)
     var error by mutableStateOf<String?>(null)
+    internal var job: Job? = null
 }
 
 /** A row of the feed: something on its way up, or an item. A row keeps its [key] as what was sent lands. */
@@ -71,6 +73,11 @@ class Model(
 
     /** Files waiting in the composer for a caption and a tap on send. */
     val staged = mutableStateListOf<LocalFile>()
+
+    /** The feed's files, and those waiting to join it. */
+    val attachments = Attachments(platform, scope, api, streams = loadImages) { message = it }
+
+    val voice = Voice(platform, scope) { message = it }
 
     /** Text from outside for the composer to pick up. */
     var incomingText by mutableStateOf<String?>(null)
@@ -262,6 +269,10 @@ class Model(
         staged.addAll(files)
     }
 
+    fun unstage(file: LocalFile) {
+        if (staged.remove(file)) attachments.finished(file)
+    }
+
     /** Puts files or text from outside in the composer, to be captioned or edited before sending. */
     fun receive(incoming: Incoming) {
         when (incoming) {
@@ -283,14 +294,20 @@ class Model(
         enqueue(Pending(pendingKeys++, p.text, p.file, p.caption))
     }
 
+    /** Drops something that failed, or stops it on its way up. */
     fun dismiss(p: Pending) {
-        pending.remove(p)
-        p.file?.finished()
+        if (!pending.remove(p)) return
+        val file = p.file ?: return
+        val job = p.job?.takeIf { it.isActive } ?: return attachments.finished(file)
+        scope.launch {
+            job.cancelAndJoin()
+            attachments.finished(file)
+        }
     }
 
     private fun enqueue(p: Pending) {
         pending.add(p)
-        scope.launch {
+        p.job = scope.launch {
             try {
                 val item = if (p.file == null) {
                     api.note(p.text!!)
@@ -303,7 +320,7 @@ class Model(
                     }
                 }
                 if (p.file != null && item.kind == "image") seedImage(item, p.file)
-                p.file?.finished()
+                p.file?.let(attachments::finished)
                 landedAs[item.id] = Row.Sending(p).key
                 Snapshot.withMutableSnapshot {
                     pending.remove(p)
@@ -364,27 +381,9 @@ class Model(
         }
     }
 
-    fun save(item: Item) {
-        scope.launch {
-            try {
-                message = platform.save(api.rawUrl(item.id, download = true), api.auth(), fileName(item))
-            } catch (e: Exception) {
-                fail(e)
-            }
-        }
-    }
+    fun save(item: Item) = attachments.save(item)
 
-    fun open(item: Item) {
-        scope.launch {
-            try {
-                platform.open(api.rawUrl(item.id), api.auth(), fileName(item))
-            } catch (e: Exception) {
-                fail(e)
-            }
-        }
-    }
-
-    private fun fileName(item: Item) = item.name ?: "${item.id}.txt"
+    fun open(item: Item) = attachments.open(Attachment.Posted(item))
 
     fun image(id: String): ImageBitmap? = bitmaps[api.cacheKey(id), Bitmaps.FULL]
 

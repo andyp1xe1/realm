@@ -45,21 +45,55 @@ fun guessMime(name: String): String? = URLConnection.guessContentTypeFromName(na
     else -> null
 }
 
-/** Streams [url] into [dest], which appears only once whole. Blocking; call from an IO thread. */
-fun download(url: String, auth: String?, dest: File) {
+/** Why the server refused this request, in its own words where it gave any. */
+fun HttpURLConnection.failure(): IOException {
+    val body = errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+    return IOException(Regex("\"error\"\\s*:\\s*\"([^\"]*)\"").find(body)?.groupValues?.get(1) ?: "HTTP $responseCode")
+}
+
+/**
+ * Streams [url] into [dest], which appears only once whole, telling [progress] how far it has got from 0 to 1 when the
+ * server says how much there is. Blocking; call from an IO thread.
+ */
+fun download(url: String, auth: String?, dest: File, progress: (Float) -> Unit = {}) {
     val conn = URI(url).toURL().openConnection() as HttpURLConnection
     auth?.let { conn.setRequestProperty("Authorization", it) }
     conn.setRequestProperty("X-Realm-Source", "download")
     try {
-        if (conn.responseCode >= 400) {
-            val body = conn.errorStream?.bufferedReader()?.readText().orEmpty()
-            val msg = Regex("\"error\"\\s*:\\s*\"([^\"]*)\"").find(body)?.groupValues?.get(1)
-            throw IOException(msg ?: "HTTP ${conn.responseCode}")
+        if (conn.responseCode >= 400) throw conn.failure()
+        val total = conn.contentLengthLong
+        writeAtomically(dest) { tmp ->
+            conn.inputStream.use { input ->
+                Files.newOutputStream(tmp).use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        if (total > 0) progress(done.toFloat() / total)
+                    }
+                    if (total > 0 && done < total) throw IOException("The download was cut short")
+                }
+            }
         }
-        writeAtomically(dest) { tmp -> conn.inputStream.use { Files.copy(it, tmp, REPLACE_EXISTING) } }
     } finally {
         conn.disconnect()
     }
+}
+
+/** Where in [dir] the file at [url] is kept once downloaded to be opened or played, under a name any file system takes. */
+fun openedFile(dir: File, url: String, name: String) = File(File(dir, safeFileName(url)), fileNameOf(name))
+
+/** [name] as one file's name: without the characters folders and other systems keep for themselves, and not too long. */
+fun fileNameOf(name: String): String {
+    val clean = name.map { if (it < ' ' || it == '\u007f' || it in "/\\:*?\"<>|") '_' else it }.joinToString("")
+        .trim().trimEnd('.').ifEmpty { "file" }
+    val ext = clean.substringAfterLast('.', "").takeIf { it.length in 1..16 }?.let { ".$it" }.orEmpty()
+    var base = clean.removeSuffix(ext)
+    while ((base + ext).toByteArray().size > MAX_NAME_BYTES) base = base.dropLast(if (base.last().isLowSurrogate()) 2 else 1)
+    return base + ext
 }
 
 /** "photo.jpg" → "photo (1).jpg" … until it doesn't clash. */
@@ -177,3 +211,6 @@ fun writeAtomically(file: File, ownerOnly: Boolean = false, write: (Path) -> Uni
 private fun ownerOnlyMode(mode: String) = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(mode))
 
 private const val TMP = ".tmp"
+
+/** Leaves room in the 255 bytes a file system allows for what [writeAtomically] and [uniqueFile] add. */
+private const val MAX_NAME_BYTES = 200

@@ -17,10 +17,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -160,6 +164,13 @@ internal fun SubjectRow(subject: Subject, modifier: Modifier = Modifier, detail:
     }
 }
 
+private fun fileIcon(kind: String?) = when (kind) {
+    "image" -> Icons.Outlined.Image
+    "audio" -> Icons.Outlined.MusicNote
+    "video" -> Icons.Outlined.Movie
+    else -> Icons.AutoMirrored.Outlined.InsertDriveFile
+}
+
 @Composable
 private fun SubjectTile(subject: Subject) {
     Box(
@@ -172,7 +183,7 @@ private fun SubjectTile(subject: Subject) {
             subject.count == null -> Icon(Icons.Outlined.Folder, null, size, tint)
             subject.first?.kind == "note" -> Icon(Icons.AutoMirrored.Outlined.Notes, null, size, tint)
             subject.first?.kind == "link" -> Icon(Icons.Outlined.Language, null, size, tint)
-            else -> KindIcon(subject.first?.kind.orEmpty(), subject.first?.mime, size)
+            else -> Icon(fileIcon(subject.first?.kind), null, size, tint)
         }
     }
 }

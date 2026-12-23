@@ -4,7 +4,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,7 +44,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -56,7 +55,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -65,7 +63,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -77,16 +74,12 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import realm.Attachment
+import realm.Bitmaps
 import realm.LocalFile
 import realm.Model
-import realm.Platform
-import realm.Recording
 import realm.humanSize
-import realm.readAll
 import kotlin.math.roundToInt
 
 private enum class Mode { Compact, Auto, Manual }
@@ -102,7 +95,7 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
     val focus = remember { FocusRequester() }
     val density = LocalDensity.current
     var value by remember { mutableStateOf(TextFieldValue("")) }
-    var recording by remember { mutableStateOf<Recording?>(null) }
+    val recording = model.voice.take
     var mode by remember { mutableStateOf(Mode.Compact) }
     var lines by remember { mutableIntStateOf(1) }
     val expanded = mode != Mode.Compact && recording == null
@@ -159,12 +152,7 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
 
     fun record() {
         collapse()
-        scope.launch {
-            recording = platform.startRecording() ?: run {
-                model.message = "Can't use the microphone"
-                null
-            }
-        }
+        model.voice.start()
     }
 
     val canShrink = lines <= 2
@@ -245,18 +233,12 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
             color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = if (editorShown) Modifier.weight(1f).fillMaxWidth() else Modifier,
         ) {
-            val rec = recording
-            if (rec != null) {
+            if (recording != null) {
                 RecordingPanel(
-                    rec,
-                    onCancel = {
-                        rec.cancel()
-                        recording = null
-                    },
-                    onSend = {
-                        recording = null
-                        scope.launch { rec.stop()?.let { model.sendFiles(listOf(it)) } }
-                    },
+                    recording,
+                    onCancel = model.voice::cancel,
+                    onReview = { model.voice.finish { model.stage(listOf(it)) } },
+                    onSend = { model.voice.finish { model.sendFiles(listOf(it)) } },
                 )
             } else {
                 Column(Modifier.padding(4.dp)) {
@@ -368,6 +350,9 @@ private fun EditingLabel(fileName: String?, modifier: Modifier = Modifier) {
 
 private val TileSize = 64.dp
 
+/** How far past a tile's corner the 48 dp around its remove button reach, so the tile keeps most of its own. */
+private val RemoveReach = 11.dp
+
 @Composable
 private fun Tray(model: Model) {
     LazyRow(
@@ -375,40 +360,31 @@ private fun Tray(model: Model) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
     ) {
-        items(model.staged, key = { it.hashCode() }) { f -> StagedTile(f, model.platform) { model.staged.remove(f) } }
+        items(model.staged, key = { it.hashCode() }) { f -> StagedTile(f, model) }
     }
 }
 
 @Composable
-private fun StagedTile(file: LocalFile, platform: Platform, onRemove: () -> Unit) {
-    val isImage = file.mime?.startsWith("image/") == true
-    val thumb by produceState<ImageBitmap?>(null, file) {
-        if (isImage && file.size in 1..Model.MAX_INLINE_IMAGE) {
-            value = withContext(Dispatchers.IO) {
-                runCatching { file.reader().use { it.readAll(file.size.toInt()) } }.getOrNull()?.let { platform.decodeImage(it, 256) }
-            }
-        }
-    }
+private fun StagedTile(file: LocalFile, model: Model) {
+    val waiting = remember(file) { Attachment.Waiting(file) }
+    val image by rememberPicture(file, model.platform, Bitmaps.THUMB)
     Column(Modifier.width(TileSize)) {
         Box(Modifier.size(TileSize)) {
             Box(
-                Modifier.fillMaxSize().clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                val bmp = thumb
-                if (bmp != null) {
-                    Image(bmp, file.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    val kind = file.mime?.substringBefore('/')?.takeIf { it in setOf("image", "audio", "video") } ?: "file"
-                    KindIcon(kind, file.mime)
-                }
-            }
+                Modifier.fillMaxSize().clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable(onClickLabel = tapLabel(waiting, null)) { model.attachments.activate(waiting) },
+            ) { FileBody(waiting, Look(image, small = true)) }
             Box(
-                Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp).clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onRemove),
+                Modifier.align(Alignment.TopEnd).offset(x = RemoveReach, y = -RemoveReach).size(48.dp).clip(CircleShape)
+                    .clickable(onClickLabel = "Remove") { model.unstage(file) },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.Close, "Remove ${file.name}", Modifier.size(13.dp), tint = Color.White)
+                Box(
+                    Modifier.size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Close, "Remove ${file.name}", Modifier.size(13.dp), tint = Color.White)
+                }
             }
         }
         Text(
