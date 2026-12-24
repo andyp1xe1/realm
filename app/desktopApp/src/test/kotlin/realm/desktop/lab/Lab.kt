@@ -3,16 +3,18 @@
 // `:desktopApp:labCrawl` tries every control on the way. CONTRIBUTING.md says more.
 package realm.desktop.lab
 
+import realm.desktop.onAwt
 import java.io.File
 import kotlin.system.exitProcess
 
 internal object Lab {
     /** Runs [work] on [scenario]'s app offscreen, from its start, a frame each [pace] ms at [density], and closes it after. */
-    fun <T> open(scenario: Scenario, pace: Long = 32, density: Float = Stage.DENSITY, work: (Stage) -> T): T =
+    fun <T> open(scenario: Scenario, pace: Long = 32, density: Float = Stage.DENSITY, work: (Stage) -> T): T = onAwt {
         scenario.start().use { world ->
             Wire.world = world
             Stage(world, pace, density).use(work)
         }
+    }
 
     /** The scenarios named in [args]; all of them when there are none. */
     fun chosen(args: Array<String>): List<Scenario> = if (args.isEmpty()) scenarios else args.map(::named)
