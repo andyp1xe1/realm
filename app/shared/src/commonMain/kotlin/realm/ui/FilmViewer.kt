@@ -130,10 +130,10 @@ internal fun FilmViewer(
             .pullToClose(pull, scope, enabled = { true }, onClose),
         contentAlignment = Alignment.Center,
     ) {
-        if (film && ratio != null) {
-            Box(Modifier.aspectRatio(ratio)) {
+        if (film) {
+            Box(Modifier.aspectRatio(ratio ?: (16f / 9))) {
                 files.frame(a)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                if (playback?.ratio != null) player.Picture(Modifier.fillMaxSize())
+                if (playback != null && playback.error == null) player.Picture(Modifier.fillMaxSize())
             }
         }
         val error = playback?.error
