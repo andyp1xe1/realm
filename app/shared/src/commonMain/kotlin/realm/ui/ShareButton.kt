@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -87,9 +85,9 @@ private val BadgeGap = 4.dp
 
 private val BadgeSpread = 8.dp
 
-private val Badges = listOf(Icons.Outlined.Share to false, Claude to true, OpenAI to false, OpenCode to false, Cursor to false)
+private val Badges = listOf(Claude to true, OpenAI to false, OpenCode to false, Cursor to false)
 
-/** Opens sharing: a share badge stacked on the agents' badges, which fan out on hover or press. [expanded] pins them open. */
+/** Opens sharing: the agents' badges, stacked, which fan out on hover or press. [expanded] pins them open. */
 @Composable
 fun ShareButton(onClick: () -> Unit, modifier: Modifier = Modifier, expanded: Boolean = false) {
     val interaction = remember { MutableInteractionSource() }
@@ -108,14 +106,6 @@ fun ShareButton(onClick: () -> Unit, modifier: Modifier = Modifier, expanded: Bo
         }
     }
     val active = hovered || pressed
-    val badge = 24.dp
-    val step by animateDpAsState(
-        when {
-            expanded && active -> badge + BadgeSpread
-            expanded || active -> badge + BadgeGap
-            else -> badge - BadgeOverlap
-        },
-    )
     val pill by animateColorAsState(
         if (active) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
     )
@@ -131,19 +121,32 @@ fun ShareButton(onClick: () -> Unit, modifier: Modifier = Modifier, expanded: Bo
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interaction, indication = null, onClickLabel = "Share", role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Share" }
-            .padding(horizontal = 6.dp, vertical = 5.dp)
-            .width(badge + step * (Badges.size - 1))
-            .height(badge),
-    ) {
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+    ) { AgentBadges(active, pill, expanded = expanded) }
+}
+
+private val Badge = 24.dp
+
+/** The agents realm can be shared with, stacked and ringed in the [ground] they're on; they fan out while [active]. [expanded] pins them open. */
+@Composable
+private fun AgentBadges(active: Boolean, ground: Color, modifier: Modifier = Modifier, expanded: Boolean = false) {
+    val step by animateDpAsState(
+        when {
+            expanded && active -> Badge + BadgeSpread
+            expanded || active -> Badge + BadgeGap
+            else -> Badge - BadgeOverlap
+        },
+    )
+    Box(modifier.width(Badge + step * (Badges.size - 1)).height(Badge)) {
         Badges.forEachIndexed { i, (icon, branded) ->
             Box(
                 Modifier
                     .zIndex((Badges.size - i).toFloat())
                     .offset(x = step * i)
-                    .size(badge)
+                    .size(Badge)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .border(2.dp, pill, CircleShape),
+                    .border(2.dp, ground, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, null, Modifier.size(14.dp), tint = if (branded) Color.Unspecified else MaterialTheme.colorScheme.onSurface)
