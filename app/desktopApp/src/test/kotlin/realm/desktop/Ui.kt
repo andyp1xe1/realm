@@ -7,6 +7,7 @@ package realm.desktop
 import androidx.compose.ui.ImageComposeScene
 import kotlinx.coroutines.CoroutineDispatcher
 import org.jetbrains.skia.Image
+import java.awt.EventQueue
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.CoroutineContext
 
@@ -41,4 +42,15 @@ internal object Ui : CoroutineDispatcher() {
 internal fun ImageComposeScene.renderOnUi(nanos: Long): Image {
     Ui.drain()
     return render(nanos)
+}
+
+/**
+ * Runs [block] on AWT's thread and waits. Compose tidies up after a scene there whichever thread draws it, so a scene
+ * drawn on another can lose track of its nodes ("LayoutNode not found in RectList").
+ */
+internal fun <T> onAwt(block: () -> T): T {
+    if (EventQueue.isDispatchThread()) return block()
+    var result: Result<T>? = null
+    EventQueue.invokeAndWait { result = runCatching(block) }
+    return result!!.getOrThrow()
 }

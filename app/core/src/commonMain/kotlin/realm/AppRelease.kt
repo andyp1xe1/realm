@@ -77,3 +77,7 @@ suspend fun newerApp(
 
 /** Whether [signature] is [publicKey]'s ECDSA P-256 signature over the SHA-256 of [data]. */
 internal expect fun verifies(publicKey: String, data: ByteArray, signature: ByteArray): Boolean
+
+/** The releases of the app and the server that news of an update was last put off at. */
+@Serializable
+data class UpdatePutOff(val app: Semver?, val server: Semver?)

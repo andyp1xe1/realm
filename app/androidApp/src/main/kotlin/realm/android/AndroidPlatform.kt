@@ -7,36 +7,57 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
-import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
 import realm.AppVersion
 import realm.ByteReader
+import realm.FileType
 import realm.Incoming
+import realm.Insides
 import realm.LocalFile
 import realm.Platform
 import realm.Prefs
 import realm.Recording
+import realm.Source
 import realm.Updater
 import realm.jvm.Dates
 import realm.jvm.DiskCache
@@ -46,13 +67,17 @@ import realm.jvm.ResultBridge
 import realm.jvm.StreamReader
 import realm.jvm.awaitRedirect
 import realm.jvm.download
+import realm.jvm.fileNameOf
 import realm.jvm.guessMime
+import realm.jvm.openedFile
+import realm.jvm.writeAtomically
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.days
 
 class AndroidPlatform(private val activity: ComponentActivity) : Platform {
@@ -60,6 +85,7 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override val canTakePhoto = true
     override val isForeground get() = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     override val updater: Updater? = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName
+        ?.takeIf { activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0 }
         ?.let(AppVersion::parse)?.let { AndroidUpdater(activity, it) }
 
     private val sp = activity.getSharedPreferences("realm", Context.MODE_PRIVATE)
@@ -113,8 +139,7 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override suspend fun takePhoto(): LocalFile? {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val file = activity.tempFile(Temp.Camera, "IMG_$stamp.jpg")
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", file)
-        return if (photo(uri) && file.length() > 0) TempFile(file, "image/jpeg") else null.also { file.delete() }
+        return if (photo(uriFor(file)) && file.length() > 0) TempFile(file, "image/jpeg") else null.also { file.delete() }
     }
 
     override suspend fun startRecording(): Recording? {
@@ -123,7 +148,7 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val file = activity.tempFile(Temp.Voice, "voice_$stamp.m4a")
-        return runCatching { AndroidRecording(activity, file) }.getOrNull()
+        return withContext(NonCancellable + Dispatchers.IO) { AndroidRecording.start(activity, file) }
     }
 
     override fun clipboardFiles(): List<LocalFile> {
@@ -136,26 +161,123 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     }
 
     override suspend fun save(url: String, auth: String?, name: String): String {
+        val file = fileNameOf(name)
         val req = DownloadManager.Request(Uri.parse(url))
-            .setTitle(name)
+            .setTitle(file)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file)
         auth?.let { req.addRequestHeader("Authorization", it) }
         activity.getSystemService(DownloadManager::class.java).enqueue(req)
-        return "Downloading to Downloads/$name"
+        return "Downloading to Downloads/$file"
     }
 
-    override suspend fun open(url: String, auth: String?, name: String) {
-        val file = activity.tempFile(Temp.Open, "${url.hashCode().toUInt()}/$name")
-        withContext(Dispatchers.IO) { if (!file.exists()) download(url, auth, file) }
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", file)
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, guessMime(name) ?: "*/*")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            activity.startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            throw IOException("No app can open $name")
+    override suspend fun open(url: String, auth: String?, name: String, mime: String?, progress: (Float) -> Unit) {
+        val file = openedFile(File(activity.cacheDir, Temp.Open.dir), url, name)
+        withContext(Dispatchers.IO) { if (!file.exists()) download(url, auth, file, progress) }
+        view(uriFor(file), mime, name)
+    }
+
+    override suspend fun open(file: LocalFile) {
+        val uri = when (file) {
+            is TempFile -> uriFor(file.file)
+
+            else -> {
+                val copy = openedFile(File(activity.cacheDir, Temp.Open.dir), "here:${System.identityHashCode(file)}", file.name)
+                withContext(Dispatchers.IO) { file.reader().use { r -> writeAtomically(copy) { copyTo(it, r) } } }
+                uriFor(copy)
+            }
+        }
+        view(uri, file.mime, file.name)
+    }
+
+    private fun copyTo(path: Path, from: ByteReader) = Files.newOutputStream(path).use { out ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = from.read(buf, 0, buf.size)
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+    }
+
+    private fun uriFor(file: File) = FileProvider.getUriForFile(activity, "${activity.packageName}.files", file)
+
+    /** Shows [uri] in the app for its type: [mime], else what [name] says when that tells nothing, else any app that takes files. */
+    private fun view(uri: Uri, mime: String?, name: String) {
+        val named = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: guessMime(name)
+        val told = mime?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "application/octet-stream" }
+        for (type in listOfNotNull(told, named, "*/*").distinct()) {
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                return activity.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                continue
+            }
+        }
+        throw IOException("No app can open $name")
+    }
+
+    private fun uriOf(file: LocalFile): Uri? = when (file) {
+        is TempFile -> Uri.fromFile(file.file)
+        is UriFile -> file.uri
+        else -> null
+    }
+
+    private val fetched = File(activity.cacheDir, Temp.Open.dir)
+    override val player = AndroidPlayer(activity, fetched, uriOf = ::uriOf)
+    override val preview = AndroidPlayer(activity, fetched, silent = true, ::uriOf)
+
+    private var onScreen by mutableStateOf(false)
+    private var free by mutableStateOf(false)
+    override val autoplays get() = onScreen && free
+    override val insides = Insides(this)
+    override suspend fun lookInside(source: Source, type: FileType, loudness: Boolean) =
+        lookInside(activity, source, type, loudness, ::uriOf)
+
+    init {
+        activity.lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                private val network = activity.getSystemService(ConnectivityManager::class.java)
+                private val watch = object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(n: Network, now: NetworkCapabilities) {
+                        free = now.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    }
+
+                    override fun onLost(n: Network) {
+                        free = false
+                    }
+                }
+
+                override fun onStart(owner: LifecycleOwner) {
+                    onScreen = true
+                    network.registerDefaultNetworkCallback(watch)
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    onScreen = false
+                    network.unregisterNetworkCallback(watch)
+                    player.pause()
+                }
+
+                override fun onDestroy(owner: LifecycleOwner) {
+                    player.release()
+                    preview.release()
+                }
+            },
+        )
+    }
+
+    @Composable
+    override fun FullScreen(wide: Boolean) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: activity.window
+        DisposableEffect(window) {
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+            onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
+        }
+        DisposableEffect(wide) {
+            if (wide) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            onDispose { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         }
     }
 
@@ -209,13 +331,13 @@ private enum class Temp(val dir: String) { Open("open"), Camera("camera"), Voice
 private fun Context.tempFile(temp: Temp, name: String) = File(File(cacheDir, temp.dir), name).apply { parentFile?.mkdirs() }
 
 /** A photo or recording made only to be sent: gone once the app is done with it. */
-private class TempFile(private val file: File, mime: String) : LocalFile by JFile(file, mime) {
+internal class TempFile(val file: File, mime: String) : LocalFile by JFile(file, mime) {
     override fun finished() {
         file.delete()
     }
 }
 
-private class UriFile(private val context: Context, private val uri: Uri) : LocalFile {
+private class UriFile(private val context: Context, val uri: Uri) : LocalFile {
     override val name: String
     override val size: Long
     override val mime: String?
@@ -238,34 +360,6 @@ private class UriFile(private val context: Context, private val uri: Uri) : Loca
     }
 
     override fun reader(): ByteReader = StreamReader(context.contentResolver.openInputStream(uri) ?: throw IOException("can't read $name"))
-}
-
-private class AndroidRecording(context: Context, private val file: File) : Recording {
-    @Suppress("DEPRECATION")
-    private val rec = (if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()).apply {
-        setAudioSource(MediaRecorder.AudioSource.MIC)
-        setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-        setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        setAudioEncodingBitRate(96_000)
-        setAudioSamplingRate(44_100)
-        setOutputFile(file.absolutePath)
-        prepare()
-        start()
-    }
-
-    override fun level() = sqrt(rec.maxAmplitude / 32767f)
-
-    override suspend fun stop(): LocalFile? {
-        val ok = runCatching { rec.stop() }.isSuccess
-        rec.release()
-        return if (ok && file.length() > 0) TempFile(file, "audio/mp4") else null.also { file.delete() }
-    }
-
-    override fun cancel() {
-        runCatching { rec.stop() }
-        rec.release()
-        file.delete()
-    }
 }
 
 private fun <I, O> ComponentActivity.bridge(contract: ActivityResultContract<I, O>): suspend (I) -> O {

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -34,7 +33,7 @@ internal class Film(val home: Home, settings: Boolean = false) {
             home.settings = value
         }
     private val indicators = Indicators()
-    val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
         RealmTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 CompositionLocalProvider(LocalIndicators provides indicators) { Screens(home) }

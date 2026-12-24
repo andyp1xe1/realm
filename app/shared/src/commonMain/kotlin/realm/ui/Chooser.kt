@@ -29,12 +29,6 @@ import realm.Onboarding as State
 internal fun ColumnScope.Chooser(home: Home) {
     val o = home.onboarding
     Text("Choose an account", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    Spacer(Modifier.height(4.dp))
-    Text(
-        "Your Cloudflare login can use these accounts. Choose the one realm runs on, or the one to deploy it to.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
     Spacer(Modifier.height(12.dp))
     Loading(o.accounts.state, skeleton = { Column { repeat(2) { AccountSkeleton() } } }) { accounts ->
         Column {

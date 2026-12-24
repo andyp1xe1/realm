@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -34,6 +35,7 @@ enum class Filter(val label: String, val kinds: List<String>) {
 class Pending(val key: Int, val text: String?, val file: LocalFile?, val caption: String?) {
     var progress by mutableFloatStateOf(0f)
     var error by mutableStateOf<String?>(null)
+    internal var job: Job? = null
 }
 
 /** A row of the feed: something on its way up, or an item. A row keeps its [key] as what was sent lands. */
@@ -49,7 +51,8 @@ sealed interface Row {
 
 /**
  * One realm's feed, through [api]. Without [loadImages], images download only when asked, as every
- * download spends a link's use. With [cache], it starts from the first page kept last time.
+ * download spends a link's use. With [cache], it starts from the first page kept last time. [arrivedBy] is the
+ * share link it's seen through, when it's someone else's. The draft is kept under [draftKey].
  */
 class Model(
     val platform: Platform,
@@ -58,6 +61,8 @@ class Model(
     private val loadImages: Boolean = true,
     private val cache: FeedCache? = null,
     private val bitmaps: Bitmaps = Bitmaps(platform),
+    draftKey: String? = null,
+    private val arrivedBy: () -> Space.Shared? = { null },
 ) {
     private val kept = cache?.first()
 
@@ -70,11 +75,28 @@ class Model(
     /** Files waiting in the composer for a caption and a tap on send. */
     val staged = mutableStateListOf<LocalFile>()
 
-    /** Text from outside for the composer to pick up. */
-    var incomingText by mutableStateOf<String?>(null)
+    /** The feed's files, and those waiting to join it. */
+    val attachments = Attachments(platform, scope, api, streams = loadImages) { message = it }
 
-    /** The realm's active share links, for the owner. */
-    val links = Fetched<List<Link>>(scope, "Looking at the share links") { message = it }
+    val voice = Voice(platform, scope) { message = it }
+
+    val writing = Writing(platform.prefs, draftKey)
+
+    /** The item being edited in the composer; null while writing something new. */
+    var editing: Item?
+        get() = writing.editing
+        set(item) = if (item == null) writing.stopEditing() else writing.edit(item)
+
+    /** An edit is on its way to the server. */
+    var savingEdit by mutableStateOf(false)
+        private set
+
+    /** The realm's share links, for the owner. */
+    val shares = ShareLinks(scope, api) { id -> items.firstOrNull { it.id == id } }
+    val links get() = shares.links
+
+    /** The share link this feed is seen through; null for the owner. */
+    val shared: Space.Shared? get() = arrivedBy()
 
     var query by mutableStateOf("")
     var filter by mutableStateOf(Filter.All)
@@ -85,13 +107,15 @@ class Model(
     var loaded by mutableStateOf(kept != null)
         private set
     var message by mutableStateOf<String?>(null)
-    var editing by mutableStateOf<Item?>(null)
 
     /** The search field is open; it stays open through the overview. */
     var searching by mutableStateOf(false)
 
-    /** The share sheet is up. */
+    /** The share sheet is up, for the whole realm. */
     var sharing by mutableStateOf(false)
+
+    /** The item the share sheet is up for. */
+    var sharingItem by mutableStateOf<Item?>(null)
 
     /** False when connected through a drop-only share link. */
     var canRead by mutableStateOf(true)
@@ -120,7 +144,7 @@ class Model(
     private var asking: Pair<String, Filter>? = null
 
     private var fetchedAt: TimeSource.Monotonic.ValueTimeMark? = null
-    private val uploads = Semaphore(2)
+    private val uploads = Semaphore(1)
     private var pendingKeys = 0
 
     private val shown = kept?.items.orEmpty().mapTo(HashSet()) { it.id }
@@ -133,6 +157,16 @@ class Model(
     fun firstShown(key: String): Boolean = shown.add(key)
 
     val isOwner get() = api.isOwner
+
+    /** Whether things can be added here, as far as is known. */
+    val canWrite get() = isOwner || shared?.info?.let { Access.of(it.scope) != Access.View } ?: true
+
+    /** Why the first page couldn't be fetched, while there's nothing to show in its place. */
+    var unreachable by mutableStateOf<String?>(null)
+        private set
+
+    /** Whether what's here can be edited and deleted, as far as is known. */
+    val canChange get() = isOwner || shared?.info?.let { Access.of(it.scope) == Access.Edit } ?: true
 
     /**
      * Asks for the first page again, in place; only a page that differs is shown and kept. The same ask under
@@ -155,6 +189,7 @@ class Model(
                 next = page.next
                 since = page.since
                 loaded = true
+                unreachable = null
                 fetchedAt = TimeSource.Monotonic.markNow()
                 keep()
             } catch (e: CancellationException) {
@@ -163,14 +198,22 @@ class Model(
                 if ("can't read" in (e.message ?: "")) {
                     canRead = false
                     loaded = true
-                } else if (!quietly) {
-                    fail(e)
+                } else {
+                    missed(e, quietly)
                 }
             } catch (e: Exception) {
-                if (!quietly) fail(e)
+                missed(e, quietly)
             } finally {
                 loading = false
             }
+        }
+    }
+
+    private fun missed(e: Exception, quietly: Boolean) {
+        if (!loaded) {
+            unreachable = explain(e)
+        } else if (!quietly) {
+            fail(e)
         }
     }
 
@@ -233,16 +276,17 @@ class Model(
     fun send(text: String) {
         val edit = editing
         if (edit != null) {
-            editing = null
             saveEdit(edit, text)
             return
         }
         if (staged.isNotEmpty()) {
             sendFiles(staged.toList(), text.takeIf { it.isNotBlank() })
             staged.clear()
+            writing.clear()
             return
         }
         if (text.isBlank()) return
+        writing.clear()
         enqueue(Pending(pendingKeys++, text, null, null))
     }
 
@@ -250,20 +294,25 @@ class Model(
         staged.addAll(files)
     }
 
+    fun unstage(file: LocalFile) {
+        if (staged.remove(file)) attachments.finished(file)
+    }
+
     /** Puts files or text from outside in the composer, to be captioned or edited before sending. */
     fun receive(incoming: Incoming) {
         when (incoming) {
             is Incoming.Files -> {
                 stage(incoming.files)
-                incoming.caption?.let { incomingText = it }
+                incoming.caption?.let(writing::add)
             }
 
-            is Incoming.Text -> incomingText = incoming.text
+            is Incoming.Text -> writing.add(incoming.text)
         }
     }
 
+    /** Sends [files] one after another, so they land in that order, the last with the [caption], under them all. */
     fun sendFiles(files: List<LocalFile>, caption: String? = null) {
-        files.forEachIndexed { i, f -> enqueue(Pending(pendingKeys++, null, f, caption.takeIf { i == 0 })) }
+        files.forEachIndexed { i, f -> enqueue(Pending(pendingKeys++, null, f, caption.takeIf { i == files.lastIndex })) }
     }
 
     fun retry(p: Pending) {
@@ -271,14 +320,20 @@ class Model(
         enqueue(Pending(pendingKeys++, p.text, p.file, p.caption))
     }
 
+    /** Drops something that failed, or stops it on its way up. */
     fun dismiss(p: Pending) {
-        pending.remove(p)
-        p.file?.finished()
+        if (!pending.remove(p)) return
+        val file = p.file ?: return
+        val job = p.job?.takeIf { it.isActive } ?: return attachments.finished(file)
+        scope.launch {
+            job.cancelAndJoin()
+            attachments.finished(file)
+        }
     }
 
     private fun enqueue(p: Pending) {
         pending.add(p)
-        scope.launch {
+        p.job = scope.launch {
             try {
                 val item = if (p.file == null) {
                     api.note(p.text!!)
@@ -291,7 +346,10 @@ class Model(
                     }
                 }
                 if (p.file != null && item.kind == "image") seedImage(item, p.file)
-                p.file?.finished()
+                p.file?.let {
+                    platform.insides.landed(it, item.id)
+                    attachments.finished(it)
+                }
                 landedAs[item.id] = Row.Sending(p).key
                 Snapshot.withMutableSnapshot {
                     pending.remove(p)
@@ -317,15 +375,29 @@ class Model(
         bitmaps.put(api.cacheKey(item.id), Bitmaps.FULL, bmp)
     }
 
+    /** Whether something is still on its way up. */
+    val sending get() = pending.any { it.error == null }
+
     private fun saveEdit(item: Item, text: String) {
+        if (savingEdit) return
+        if (text.isBlank() && item.name == null) {
+            message = "A note can't be empty. Delete it instead."
+            return
+        }
+        savingEdit = true
         scope.launch {
             try {
-                val updated = api.edit(item.id, text.ifBlank { null })
+                val updated = api.edit(item.id, text.trim())
+                if (editing?.id == item.id) writing.stopEditing()
                 val i = items.indexOfFirst { it.id == item.id }
                 if (i >= 0) items[i] = updated
                 keep()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 fail(e)
+            } finally {
+                savingEdit = false
             }
         }
     }
@@ -336,6 +408,7 @@ class Model(
         scope.launch {
             try {
                 api.delete(item.id)
+                shares.deleted(item.id)
                 keep()
             } catch (e: Exception) {
                 if (i >= 0) items.add(minOf(i, items.size), item)
@@ -351,64 +424,13 @@ class Model(
         }
     }
 
-    fun shareLink(item: Item, ttlSeconds: Long?) {
-        scope.launch {
-            try {
-                val link = api.createLink("read", listOf(item.id), ttlSeconds)
-                platform.copyText(link.url)
-                message = "Link copied" + (ttlSeconds?.let { " · expires in ${ttlLabel(it)}" } ?: "")
-            } catch (e: Exception) {
-                fail(e)
-            }
-        }
-    }
+    fun save(item: Item) = attachments.save(item)
 
-    fun save(item: Item) {
-        scope.launch {
-            try {
-                message = platform.save(api.rawUrl(item.id, download = true), api.auth(), fileName(item))
-            } catch (e: Exception) {
-                fail(e)
-            }
-        }
-    }
-
-    fun open(item: Item) {
-        scope.launch {
-            try {
-                platform.open(api.rawUrl(item.id), api.auth(), fileName(item))
-            } catch (e: Exception) {
-                fail(e)
-            }
-        }
-    }
-
-    private fun fileName(item: Item) = item.name ?: "${item.id}.txt"
+    fun open(item: Item) = attachments.open(Attachment.Posted(item))
 
     fun image(id: String): ImageBitmap? = bitmaps[api.cacheKey(id), Bitmaps.FULL]
 
     suspend fun loadImage(item: Item) = bitmaps.load(api, item, Bitmaps.FULL, download = loadImages)
-
-    fun loadLinks() = links.refresh { api.links() }
-
-    suspend fun createLink(scope: String, ttlSeconds: Long?, label: String?): Link? = try {
-        api.createLink(scope, ttlSeconds = ttlSeconds, label = label).also { l -> links.update { listOf(l) + it } }
-    } catch (e: Exception) {
-        fail(e)
-        null
-    }
-
-    fun revoke(link: Link) {
-        links.update { it - link }
-        scope.launch {
-            try {
-                api.revoke(link.token)
-            } catch (e: Exception) {
-                fail(e)
-                loadLinks()
-            }
-        }
-    }
 
     private fun fail(e: Exception) {
         message = e.message ?: "Something went wrong"

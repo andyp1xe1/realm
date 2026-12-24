@@ -7,12 +7,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -24,6 +24,7 @@ import realm.Home
 import realm.Item
 import realm.Model
 import realm.Pending
+import realm.Take
 import realm.jvm.JFile
 import realm.ui.Composer
 import realm.ui.Feed
@@ -76,7 +77,7 @@ private fun model(): Model {
 /** Frames from the feed zooming out into the tab overview (zoom-N, about N×16ms in; zoom-0 is before), then back (unzoom-N). */
 private fun zoom(h: Home) {
     h.open(h.spaces.first())
-    val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
         RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Tabs(h) } }
     }
     var t = 0L
@@ -105,7 +106,7 @@ private fun zoom(h: Home) {
 private fun modes() {
     for (which in listOf("mic", "expand")) {
         val m = model().apply { pending.clear() }
-        val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+        val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
             RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { FeedPage(m, "Main", 7) } }
         }
         var t = 0L
@@ -119,7 +120,7 @@ private fun modes() {
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at)
         } else {
             // The expand button, next to the mic. Short text, so closing it again sticks.
-            m.incomingText = "a short note"
+            m.receive(realm.Incoming.Text("a short note"))
             repeat(5) { frame() }
             val at = androidx.compose.ui.geometry.Offset(315f * 2, 783f * 2)
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, at)
@@ -152,7 +153,7 @@ private fun arrive() {
         pending.clear()
         items.clear()
     }
-    val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
         RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen(m) } }
     }
     var t = 0L
@@ -209,7 +210,7 @@ private fun create() {
         start()
     }
     val h = Home(FakePlatform("server" to "http://127.0.0.1:${server.address.port}", "token" to "t"), CoroutineScope(Ui))
-    val scene = ImageComposeScene(400 * 2, 820 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 820 * 2, Density(2f)) {
         RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Tabs(h) } }
     }
     var t = 0L
@@ -330,7 +331,7 @@ fun main(args: Array<String>) {
         staged.addAll(withFiles.staged)
         items.add(0, items[4].copy(id = "long", text = (1..9).joinToString("\n") { "line $it of a caption" }))
         this.editing = null
-        incomingText = items[0].text
+        receive(realm.Incoming.Text(items[0].text.orEmpty()))
     }
     shot("composer-staged-expanded", 400, 820) { Screen(withFilesLong) }
     shot("recording", 400, 220, realtimeMs = 2500) {
@@ -340,13 +341,15 @@ fun main(args: Array<String>) {
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.padding(8.dp),
             ) {
-                RecordingPanel(FakeRecording(), onCancel = {}, onSend = {})
+                val take = remember { Take(FakeRecording()) }
+                LaunchedEffect(take) { take.listen() }
+                RecordingPanel(take, onCancel = {}, onReview = {}, onSend = {})
             }
         }
     }
     // Hovered: the pointer over the stacked pill, and over the already fanned-out one.
     for ((name, expanded) in listOf("agents-hover" to false, "agents-hover-expanded" to true)) {
-        val scene = ImageComposeScene(200 * 2, 50 * 2, Density(2f)) {
+        val scene = offscreen(200 * 2, 50 * 2, Density(2f)) {
             RealmTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Box(Modifier.padding(8.dp)) { ShareButton(onClick = {}, expanded = expanded) }
@@ -383,10 +386,10 @@ fun main(args: Array<String>) {
             androidx.compose.foundation.layout.Column(Modifier.padding(20.dp)) { ShareSheet(unknown, {}) }
         }
     }
-    for ((name, url, h) in listOf(Triple("share-form", null, 510), Triple("share-copy", "https://realm.example.dev/s/a1", 430))) {
-        shot(name, 460, h) {
+    run {
+        shot("share-form", 460, 510) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
-                androidx.compose.foundation.layout.Column(Modifier.padding(20.dp)) { ShareSheet(sharing, {}, initialUrl = url) }
+                androidx.compose.foundation.layout.Column(Modifier.padding(20.dp)) { ShareSheet(sharing, {}, title = "Main") }
             }
         }
     }
@@ -447,6 +450,7 @@ fun main(args: Array<String>) {
         },
     )
     sending()
+    viewing()
     modes()
     selfUpdating()
     kotlin.system.exitProcess(0)

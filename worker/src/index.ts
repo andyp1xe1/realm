@@ -36,7 +36,10 @@ import {
   startUpload,
   uploadPart,
 } from "./items.ts";
-import { agentHelp, htmlPage } from "./page.ts";
+import { agentHelp } from "./agent.ts";
+import { htmlPage } from "./page.ts";
+import { libFile } from "./page/libs.ts";
+import { errorPage, homePage } from "./page/notice.ts";
 import { createRealm, deleteRealm, links, realmsWithStats, renameRealm } from "./realms.ts";
 
 /** Each step runs once, in order, as one transaction. Append new steps; never edit old ones. */
@@ -157,9 +160,11 @@ export function realmWorker(owners: Owners = new Lru(500)) {
         await ready(env);
         return cors(await handle(req, env, owners));
       } catch (e) {
-        if (e instanceof HttpError) return cors(json({ error: e.message }, e.status));
-        console.error(e);
-        return cors(json({ error: "internal error" }, 500));
+        const known = e instanceof HttpError ? e : new HttpError(500, "internal error");
+        if (known !== e) console.error(e);
+        const { pathname } = new URL(req.url);
+        const person = wantsHtml(req) && req.method === "GET" && !pathname.startsWith("/api/");
+        return cors(person ? errorPage(known.status, pathname) : json({ error: known.message }, known.status));
       }
     },
 
@@ -242,7 +247,9 @@ async function handle(req: Request, env: Env, owners: Owners): Promise<Response>
     return route(ctx, parts.slice(2));
   }
 
-  if (parts.length === 0) return text("realm\n");
+  const lib = parts[0] === "lib" && req.method === "GET" ? libFile(url.pathname) : null;
+  if (lib) return lib;
+  if (parts.length === 0) return wantsHtml(req) ? homePage() : text("realm\n");
   throw new HttpError(404, "not found");
 }
 
@@ -318,7 +325,8 @@ async function route(ctx: RealmCtx, p: string[]): Promise<Response> {
 
   if (!a) {
     if (m !== "GET" && m !== "HEAD") return createFromBody(ctx);
-    const only = await soleItem(ctx);
+    const page = wantsHtml(ctx.req) && !ctx.url.searchParams.has("dl");
+    const only = page ? null : await soleItem(ctx);
     if (only) return raw(ctx, only);
     return help(ctx);
   }
@@ -363,7 +371,8 @@ async function route(ctx: RealmCtx, p: string[]): Promise<Response> {
 }
 
 function help(ctx: Ctx): Promise<Response> | Response {
-  return wantsHtml(ctx.req) ? htmlPage(ctx) : text(agentHelp(ctx), 200, "text/markdown; charset=utf-8");
+  if (wantsHtml(ctx.req)) return "realm" in ctx && ctx.link ? htmlPage(ctx) : homePage();
+  return text(agentHelp(ctx), 200, "text/markdown; charset=utf-8");
 }
 
 declare const REALM_BUILD_TAG: string | undefined;

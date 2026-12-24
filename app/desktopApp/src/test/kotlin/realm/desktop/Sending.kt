@@ -3,7 +3,6 @@ package realm.desktop
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +47,7 @@ internal fun sending() {
             Item("n1", "note", "dinner tonight?", created = now - 120_000),
         ),
     )
-    val scene = ImageComposeScene(400 * 2, 500 * 2, Density(2f)) {
+    val scene = offscreen(400 * 2, 500 * 2, Density(2f)) {
         RealmTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Feed(m, Modifier.fillMaxSize()) } }
     }
     var t = 0L

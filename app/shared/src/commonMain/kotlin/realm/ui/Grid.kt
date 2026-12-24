@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,9 +35,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -66,10 +69,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.delay
+import realm.Access
 import realm.Home
 import realm.Incoming
 import realm.Item
@@ -89,7 +90,6 @@ fun Grid(home: Home, modifier: Modifier = Modifier) {
         val key = home.fresh ?: return@LaunchedEffect
         gridIndexOf(key)?.let { grid.animateScrollToItem(it) }
     }
-    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = home.open != null) { home.hideTabs() }
 
     Column(modifier.widthIn(max = PageWidth).fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(2.dp)) {
@@ -241,32 +241,42 @@ private fun Tile(home: Home, space: Space, page: Dp, current: Boolean, dimmed: B
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Changing(space.name) { name ->
-            Text(
-                name,
-                Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Changing(details(home, space)) { details ->
-            Text(
-                details,
-                Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (space is Space.Shared &&
-                    space.error != null
-                ) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.weight(1f).clip(MaterialTheme.shapes.small)
+                    .combinedClickable(enabled = !dimmed, onClick = { home.open(space) }, onLongClick = { menu = true })
+                    .padding(vertical = 4.dp),
+            ) {
+                Changing(space.name) { name ->
+                    Text(
+                        name,
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Changing(details(home, space)) { details ->
+                    Text(
+                        details,
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (space is Space.Shared &&
+                            space.error != null
+                        ) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Outlined.MoreVert, "More", Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 
@@ -279,7 +289,7 @@ private fun Tile(home: Home, space: Space, page: Dp, current: Boolean, dimmed: B
         if (deleting) {
             Confirm(
                 "Delete “${space.name}”?",
-                "Everything in it goes, and every link to it stops working. This can't be undone.",
+                "Everything in it is deleted for good.",
                 "Delete",
                 onDismiss = { deleting = false },
                 onConfirm = { home.deleteRealm(space.realm) },
@@ -289,7 +299,7 @@ private fun Tile(home: Home, space: Space, page: Dp, current: Boolean, dimmed: B
     if (space is Space.Shared && removing) {
         Confirm(
             "Remove “${space.name}”?",
-            "It leaves your tabs. The link itself keeps working, so you can add it again.",
+            "You can add it again with its link.",
             "Remove",
             onDismiss = { removing = false },
             onConfirm = { home.disconnect(space) },
@@ -309,11 +319,9 @@ private fun details(home: Home, space: Space): String = when (space) {
     is Space.Shared -> space.error ?: space.info.let { info ->
         when {
             info == null -> "Shared"
-            info.items == 1 -> "Shared · 1 file"
+            info.items == 1 -> "Shared · 1 item"
             info.items != null -> "Shared · ${info.items} items"
-            info.scope == "drop" -> "Shared · add only"
-            info.scope == "read" -> "Shared · read only"
-            else -> "Shared"
+            else -> "Shared · ${Access.of(info.scope).label.lowercase()}"
         }
     }
 }
@@ -410,12 +418,12 @@ private fun AddTile(label: String, onClick: () -> Unit) {
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth().aspectRatio(TILE_RATIO),
         ) {
-            Centered { Icon(Icons.Outlined.Add, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Centered { Icon(Icons.Outlined.Add, label, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Spacer(Modifier.height(8.dp))
         Text(
             label,
-            Modifier.padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().padding(top = 4.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

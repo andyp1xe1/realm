@@ -40,3 +40,6 @@ fun InlineButtonSkeleton(fraction: Float, modifier: Modifier = Modifier) {
         SkeletonLine(fraction, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+/** Moves a text button so its label starts where its row does. */
+internal fun Modifier.alignStart() = offset(x = -InlinePadding)

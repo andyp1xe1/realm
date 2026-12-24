@@ -50,7 +50,14 @@ fun UpdatesSection(home: Home, modifier: Modifier = Modifier) = Column(modifier)
             is Loaded.Known -> Loaded.Known(s.value.info.runs() + due.server?.let { " → $it" }.orEmpty())
             Loaded.Unknown -> Loaded.Unknown
         }
-        LoadingFact("Server", runs)
+        if (p.facts.problem == null || runs is Loaded.Known) LoadingFact("Server", runs)
+    }
+    if (home.cloudflare.login == Login.LoggingIn && home.phase is Phase.SignedIn) {
+        Row(Modifier.fillMaxWidth().heightIn(min = StatusRow), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Turning("Waiting for your browser") }
+            EndButton("Cancel", home.cloudflare::dismiss)
+        }
+        return@Column
     }
     val working = home.cloudflare.login.let { it != null && it != Login.LoggingIn && home.phase is Phase.SignedIn }
     Steps(working, step = { it }) { w ->

@@ -30,17 +30,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -54,6 +56,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,12 +69,16 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import realm.Filter
@@ -79,38 +86,43 @@ import realm.Home
 import realm.Login
 import realm.Model
 import realm.Platform
+import kotlin.time.Duration.Companion.minutes
 
 @Composable
-fun App(platform: Platform, modifier: Modifier = Modifier) {
+fun App(platform: Platform, modifier: Modifier = Modifier, quitting: Boolean = false, onStay: () -> Unit = {}, onQuit: () -> Unit = {}) {
     RealmTheme {
         val scope = rememberCoroutineScope()
         val home = remember { Home(platform, scope) }
         val model = home.model
         val snackbar = remember { SnackbarHostState() }
 
-        LaunchedEffect(home.message, model?.message) {
-            (home.message ?: model?.message)?.let {
-                home.message = null
-                model?.message = null
-                snackbar.showSnackbar(it)
-            }
+        Messages(snackbar, message = { home.message ?: home.model?.message }) {
+            if (home.message != null) home.message = null else home.model?.message = null
         }
 
         Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
                 Screens(home)
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)) {
-                    Snackbar(
-                        it,
-                        shape = MaterialTheme.shapes.small,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(top = TopBarHeight)) { Toast(it.visuals.message) }
+            }
+        }
+
+        val quit by rememberUpdatedState(onQuit)
+        if (quitting) {
+            if (home.sending) {
+                Confirm("Still sending", "Quitting now loses what hasn't finished.", "Quit", onDismiss = onStay, onConfirm = onQuit)
+            } else {
+                LaunchedEffect(Unit) { quit() }
             }
         }
 
         LaunchedEffect(Unit) { platform.incoming.collect(home::receive) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(LOOK_FOR_UPDATES)
+                if (platform.isForeground) home.updating.look()
+            }
+        }
         if (model != null) {
             LaunchedEffect(model) {
                 while (true) {
@@ -122,12 +134,15 @@ fun App(platform: Platform, modifier: Modifier = Modifier) {
     }
 }
 
-/** The current realm's feed, or the tab overview, under one shared top bar. */
+private val LOOK_FOR_UPDATES = 10.minutes
+
+/** The current realm's feed, or the tab overview, under one shared top bar. Back goes from the feed to the overview, and from there out. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Tabs(home: Home, modifier: Modifier = Modifier) {
     val current = home.openKey.takeUnless { home.showingTabs || home.model == null }
     val open = current?.let { k -> home.spaces.firstOrNull { it.key == k } }
+    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = open != null) { home.showTabs() }
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         TopBar(
             title = open?.name,
@@ -138,6 +153,7 @@ fun Tabs(home: Home, modifier: Modifier = Modifier) {
             modifier = Modifier.widthIn(max = PageWidth),
             mark = home.settingsMark,
         )
+        UpdateCard(home, Modifier.widthIn(max = PageWidth))
         SharedTransitionLayout(Modifier.weight(1f)) {
             AnimatedContent(
                 current,
@@ -168,7 +184,8 @@ fun Tabs(home: Home, modifier: Modifier = Modifier) {
 /** One realm's feed, below the top bar. */
 @Composable
 fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
-    LaunchedEffect(model) { if (model.isOwner) model.loadLinks() }
+    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = model.searching) { model.closeSearch() }
+    LaunchedEffect(model) { if (model.isOwner) model.shares.refresh() }
     LaunchedEffect(model.query, model.filter) {
         if (model.query.isNotEmpty()) delay(250)
         model.refresh()
@@ -228,12 +245,39 @@ fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             var editorOpen by remember { mutableFloatStateOf(0f) }
             val faded = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - editorOpen }
-            Feed(model, faded, bottomPadding = composerHeight, onShare = { model.sharing = true })
-            Composer(model, Modifier.align(Alignment.BottomCenter), onCompactHeight = { composerHeight = it }, onOpen = { editorOpen = it })
+                .then(if (editorOpen > 0f) Modifier.clearAndSetSemantics {} else Modifier)
+            val problem = model.unreachable
+            if (problem == null) {
+                Feed(model, faded, bottomPadding = if (model.canWrite) composerHeight else 8.dp, onShare = { model.sharing = true })
+            } else {
+                Box(faded, contentAlignment = Alignment.Center) { Unreachable(problem, model::refresh) }
+            }
+            if (model.canWrite) {
+                Composer(model, Modifier.align(Alignment.BottomCenter), onCompactHeight = { composerHeight = it }, onOpen = {
+                    editorOpen =
+                        it
+                })
+            }
         }
     }
 
     if (model.sharing) ShareDialog(model, title) { model.sharing = false }
+    model.sharingItem?.let { ShareDialog(model, title, item = it) { model.sharingItem = null } }
+}
+
+@Composable
+private fun Unreachable(problem: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Can't show this realm", style = MaterialTheme.typography.titleMedium)
+        Text(
+            problem,
+            Modifier.padding(top = 4.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        TextButton(onClick = onRetry, Modifier.padding(top = 8.dp)) { Text("Try again") }
+    }
 }
 
 @Composable
@@ -259,7 +303,7 @@ fun Setup(home: Home, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(8.dp))
         Text("Your dump, everywhere.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(32.dp))
-        CloudflareButton(onClick = home.cloudflare::logIn, busy = home.cloudflare.login == Login.LoggingIn)
+        CloudflareLogin(home)
         Spacer(Modifier.height(12.dp))
         TokenButton(onClick = { withToken = true })
         Spacer(Modifier.height(4.dp))
@@ -271,9 +315,21 @@ fun Setup(home: Home, modifier: Modifier = Modifier) {
 
 private val CloudflareOrange = Color(0xFFF38020)
 
-/** Logs in with Cloudflare. [busy] while the browser is out; tapping again starts over. */
+/** Logs in with Cloudflare, with a way out while the browser has it; tapping again starts over. */
 @Composable
-fun CloudflareButton(onClick: () -> Unit, modifier: Modifier = Modifier, busy: Boolean = false) {
+fun CloudflareLogin(home: Home, modifier: Modifier = Modifier) = Box(modifier, contentAlignment = Alignment.CenterEnd) {
+    val busy = home.cloudflare.login == Login.LoggingIn
+    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = busy) { home.cloudflare.dismiss() }
+    CloudflareButton(home.cloudflare::logIn, busy = busy)
+    if (busy) {
+        IconButton(home.cloudflare::dismiss, Modifier.padding(end = 4.dp)) {
+            Icon(Icons.Outlined.Close, "Cancel login", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun CloudflareButton(onClick: () -> Unit, busy: Boolean, modifier: Modifier = Modifier) {
     Button(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(FormHeight),
@@ -305,12 +361,6 @@ fun TokenSheetPreview(home: Home) = TokenSheet(home) {}
 private fun TokenSheet(home: Home, onDone: () -> Unit) {
     Column {
         Text("Connect with a token", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Your server's address and its owner token.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(Modifier.height(16.dp))
         SignInForm(home, onDone = onDone)
     }

@@ -1,48 +1,37 @@
+// The feed: its rows, newest at the bottom, and the card each is on.
 package realm.ui
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.outlined.Audiotrack
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -54,31 +43,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.unit.round
+import realm.Attachment
 import realm.Item
 import realm.Model
-import realm.Pending
 import realm.Platform
 import realm.Row
-import realm.humanSize
 
 @Composable
 fun Feed(model: Model, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp, onShare: () -> Unit = {}) {
@@ -91,6 +72,9 @@ fun Feed(model: Model, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp, 
             info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 6
         }
     }
+    Viewer(model)
+    Autoplay(model)
+
     LaunchedEffect(nearTop, model.items.size) { if (nearTop) model.loadMore() }
 
     val newest = model.items.firstOrNull()?.id
@@ -101,7 +85,7 @@ fun Feed(model: Model, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp, 
     if (model.items.isEmpty() && model.pending.isEmpty() && model.loaded) {
         Box(modifier.fillMaxSize().padding(bottom = bottomPadding), contentAlignment = Alignment.Center) {
             when {
-                !model.canRead -> Text("This link can only add things. Dump away.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                !model.canRead -> Text("Drop things here", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 model.filtering -> Text("Nothing matches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> EmptyRealm(onShare = onShare)
             }
@@ -137,25 +121,24 @@ fun Feed(model: Model, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp, 
 
 private fun isInlineImage(item: Item) = item.kind == "image" && (item.size ?: 0) <= Model.MAX_INLINE_IMAGE
 
-private fun metaText(item: Item, platform: Platform) = buildString {
-    append(platform.formatTime(item.created))
-    item.src?.takeIf { it != platform.name }?.let { append(" · ").append(it) }
-}
-
+/** A note, with its time after it and its [tools] in the corner; still without a [press]. */
 @Composable
-private fun ItemBody(item: Item, image: ImageBitmap?) {
-    val name = item.name
-    when {
-        isInlineImage(item) -> ImageContent(item, image)
-
-        name != null -> Column {
-            FileRow(name, fileDetails(item.size, name)) { KindIcon(item.kind, item.mime) }
-            Caption(item.text)
-        }
-
-        else -> NoteContent(item.text.orEmpty())
+internal fun NoteBody(
+    text: String,
+    press: Press?,
+    tools: (@Composable (Corner) -> Unit)?,
+    modifier: Modifier = Modifier,
+    end: @Composable () -> Unit,
+) {
+    Box(modifier) {
+        val corner = if (tools != null && press?.touch == true) NoteTools else 0.dp
+        Words(text, 24, press, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), corner, end)
+        tools?.let { Box(Modifier.align(Alignment.TopEnd)) { it(Corner.Note) } }
     }
 }
+
+/** Room for the button in a note's corner. */
+private val NoteTools = 24.dp
 
 /** The feed as a still picture, oldest first, for tab tiles to shrink. */
 @Composable
@@ -166,14 +149,30 @@ fun FeedPicture(items: List<Item>, platform: Platform, image: (Item) -> ImageBit
             val d = platform.formatDay(item.created)
             if (d != day) DayHeader(d)
             day = d
-            Column(Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 2.dp)) {
-                Bubble { ItemBody(item, image(item)) }
-                Meta(metaText(item, platform))
-            }
+            Box(Modifier.rowOf()) { Bubble { Still(item, platform, image(item)) } }
         }
         Spacer(Modifier.height(8.dp))
     }
 }
+
+@Composable
+private fun Still(item: Item, platform: Platform, image: ImageBitmap?) {
+    val time = platform.formatTime(item.created)
+    if (item.name == null) return NoteBody(item.text.orEmpty(), null, null) { Time(time) }
+    val insides = platform.insides
+    LaunchedEffect(item.id) { insides.look(item.id, read = null) }
+    val look = Look(
+        image ?: insides.frame(item.id),
+        ratio = insides.ratio(item.id),
+        inside = insides[item.id],
+        caption = item.text,
+        time = time,
+    )
+    FileBody(Attachment.Posted(item), look)
+}
+
+/** Where a row's card sits, the same in the feed and its tiles, so text breaks alike in both. */
+private fun Modifier.rowOf() = fillMaxWidth().padding(start = PageGutter, end = PageGutter * 4, top = 3.dp, bottom = 3.dp)
 
 @Composable
 private fun Modifier.fadeInOnce(model: Model, key: String): Modifier {
@@ -201,237 +200,144 @@ private fun Bubble(modifier: Modifier = Modifier, content: @Composable () -> Uni
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.widthIn(max = 560.dp),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.widthIn(max = 480.dp),
         content = content,
     )
 }
 
+/**
+ * One card of the feed. A tap opens the link it's on, or is [onTap], told whether its text is cut short; holding it, a right click, and ⋮ in its corner open its
+ * [menu] where the finger or pointer is, as does a tap [onTap] has no use for. [content] draws it, given what to tell of presses on its text, and those corner
+ * buttons, [share] among them when there is one. With a mouse, those that would cover something show only while it's over the card.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Meta(
-    text: String,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-    actions: @Composable () -> Unit = {},
+internal fun ItemCard(
+    model: Model,
+    label: String,
+    onTap: (cut: Boolean) -> Boolean,
+    menu: @Composable (open: Boolean, onDismiss: () -> Unit) -> Unit,
+    modifier: Modifier = Modifier,
+    share: (() -> Unit)? = null,
+    content: @Composable (Press, @Composable (Corner) -> Unit) -> Unit,
 ) {
-    Row(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 4.dp).heightIn(min = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = color)
-        actions()
+    val uris = LocalUriHandler.current
+    val touch = model.platform.name != "desktop"
+    val press = remember(model) {
+        Press(touch) { url -> if (runCatching { uris.openUri(url) }.isFailure) model.message = "No app can open this link" }
+    }
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    var last by remember { mutableStateOf(Offset.Zero) }
+    var opened by remember { mutableStateOf<Offset?>(null) }
+    val shown by animateFloatAsState(if (touch || hovered || focused || opened != null) 1f else 0f, tween(120))
+
+    Box(modifier.rowOf()) {
+        Box(
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        if (e.type != PointerEventType.Press) continue
+                        last = e.changes.first().position
+                        press.link = null
+                        if (e.buttons.isSecondaryPressed) {
+                            e.changes.forEach { it.consume() }
+                            opened = last
+                        }
+                    }
+                }
+            },
+        ) {
+            Bubble(
+                Modifier.clip(MaterialTheme.shapes.medium).hoverable(source).onFocusChanged { focused = it.hasFocus }
+                    .combinedClickable(
+                        onClickLabel = label.ifEmpty { null },
+                        onLongClickLabel = "More",
+                        onLongClick = { opened = last },
+                        onClick = {
+                            val link = press.link
+                            press.link = null
+                            if (link != null) {
+                                press.open(link)
+                            } else if (!onTap(press.cut)) {
+                                opened = last
+                            }
+                        },
+                    ),
+            ) {
+                content(press) { corner ->
+                    val covers = !touch && corner == Corner.Note
+                    val backing = if (covers) Modifier.background(MaterialTheme.colorScheme.surfaceContainer, CircleShape) else Modifier
+                    Row(Modifier.graphicsLayer { alpha = if (corner == Corner.Card) 1f else shown }.then(backing)) {
+                        if (share != null) Tool(ShareIcon, "Share", corner == Corner.Picture, share)
+                        Tool(Icons.Filled.MoreVert, "More", corner == Corner.Picture) { opened = last }
+                    }
+                }
+            }
+            Box(Modifier.offset { (opened ?: last).round() }) { menu(opened != null) { opened = null } }
+        }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(item: Item, model: Model) {
-    var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
-    val isFile = item.name != null
-    val tap: () -> Unit = if (isFile) ({ model.open(item) }) else ({ menu = true })
-
-    Column(Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 2.dp)) {
-        Box {
-            Bubble(
-                Modifier
-                    .clip(MaterialTheme.shapes.medium)
-                    .pointerInput(item.id) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val e = awaitPointerEvent(PointerEventPass.Initial)
-                                if (e.type == PointerEventType.Press && e.buttons.isSecondaryPressed) {
-                                    e.changes.forEach { it.consume() }
-                                    menu = true
-                                }
-                            }
-                        }
-                    }
-                    .combinedClickable(onClick = tap, onLongClick = { menu = true }),
-            ) {
-                if (isInlineImage(item)) LaunchedEffect(item.id) { model.loadImage(item) }
-                Changing(item) { ItemBody(it, model.image(it.id)) }
+    val files = model.attachments
+    val file = if (item.name != null) remember(item) { Attachment.Posted(item) } else null
+    val image = model.image(item.id)
+    if (file != null) {
+        LaunchedEffect(item.id) { if (isInlineImage(item)) model.loadImage(item) else files.look(file) }
+        LaunchedEffect(image) { image?.let { model.platform.insides.remember(item.id, it.width.toFloat() / it.height) } }
+    }
+    val time = model.platform.formatTime(item.created)
+    val link = item.text?.takeIf { file == null && URL.matches(it) }
+    ItemCard(
+        model,
+        label = if (file != null) {
+            tapLabel(file, files.playback(file))
+        } else if (link != null) {
+            "Open"
+        } else {
+            ""
+        },
+        onTap = { cut ->
+            when {
+                file != null -> files.activate(file)
+                cut -> viewing = true
+                else -> return@ItemCard false
             }
-            ItemMenu(item, model, menu, onDismiss = { menu = false }, onView = { viewing = true })
+            true
+        },
+        menu = { open, dismiss -> ItemMenu(item, model, open, dismiss) },
+        share = if (file != null && model.isOwner) ({ model.sharingItem = item }) else null,
+    ) { press, tools ->
+        if (file == null) {
+            Changing(item.text.orEmpty()) { NoteBody(it, press, tools) { Time(time) } }
+        } else {
+            val playback = files.playback(file)
+            val opening = files.opening(file)
+            val look = Look(
+                image ?: files.frame(file),
+                ratio = files.ratio(file),
+                inside = files.inside(file),
+                playback = playback,
+                player = model.platform.player,
+                preview = files.preview(file),
+                previewer = model.platform.preview,
+                moving = opening,
+                problem = playback?.error,
+                caption = item.text,
+                time = time,
+                press = press,
+                onStop = { files.cancelOpening(file) },
+                tools = tools,
+            )
+            FileBody(file, look)
         }
-        Meta(metaText(item, model.platform))
     }
 
     if (viewing) TextViewer(item.text.orEmpty(), onCopy = { model.copy(item) }) { viewing = false }
-}
-
-private val URL = Regex("""https?://[^\s<>"']+[^\s<>"'.,;:!?)\]]""")
-
-@Composable
-private fun linkify(text: String): AnnotatedString {
-    val style = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
-    return remember(text, style) {
-        buildAnnotatedString {
-            var last = 0
-            for (m in URL.findAll(text)) {
-                append(text, last, m.range.first)
-                withLink(LinkAnnotation.Url(m.value, style)) { append(m.value) }
-                last = m.range.last + 1
-            }
-            append(text, last, text.length)
-        }
-    }
-}
-
-@Composable
-private fun NoteContent(text: String) {
-    Text(
-        linkify(text),
-        style = MaterialTheme.typography.bodyLarge,
-        maxLines = 24,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-    )
-}
-
-@Composable
-private fun Caption(text: String?) {
-    if (text.isNullOrBlank()) return
-    Text(
-        linkify(text),
-        style = MaterialTheme.typography.bodyLarge,
-        maxLines = 12,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-    )
-}
-
-@Composable
-private fun ImageContent(item: Item, image: ImageBitmap?) {
-    Column(Modifier.widthIn(max = 340.dp).fillMaxWidth()) {
-        Crossfade(image, animationSpec = tween(ARRIVE_MILLIS)) { bmp ->
-            if (bmp != null) {
-                val ratio = (bmp.width.toFloat() / bmp.height).coerceIn(0.5f, 2.5f)
-                Image(
-                    bmp,
-                    item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).aspectRatio(ratio),
-                )
-            } else {
-                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                }
-            }
-        }
-        if (!item.text.isNullOrBlank()) {
-            Spacer(Modifier.height(10.dp))
-            Caption(item.text)
-        }
-    }
-}
-
-@Composable
-private fun FileRow(
-    title: String,
-    details: String,
-    detailsColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    tile: @Composable () -> Unit,
-) {
-    Row(Modifier.padding(10.dp).widthIn(min = 220.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(42.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) { tile() }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.padding(end = 6.dp)) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            Text(details, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = detailsColor)
-        }
-    }
-}
-
-@Composable
-internal fun KindIcon(kind: String, mime: String?, modifier: Modifier = Modifier) {
-    Icon(
-        when (kind) {
-            "audio" -> Icons.Outlined.Audiotrack
-            "video" -> Icons.Outlined.Movie
-            "image" -> Icons.Outlined.Image
-            else -> if (mime?.startsWith("text/") == true) Icons.Outlined.Description else Icons.AutoMirrored.Outlined.InsertDriveFile
-        },
-        null,
-        modifier,
-        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-    )
-}
-
-private fun fileDetails(size: Long?, name: String?) =
-    listOfNotNull(humanSize(size).ifEmpty { null }, name?.substringAfterLast('.', "")?.takeIf { it.length in 1..5 }?.uppercase())
-        .joinToString(" · ")
-
-@Composable
-private fun PendingRow(p: Pending, model: Model) {
-    val failed = p.error != null
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-        Bubble(Modifier.alpha(if (failed || p.file != null) 1f else 0.6f)) {
-            val file = p.file
-            if (file == null) {
-                NoteContent(p.text.orEmpty())
-            } else {
-                Column {
-                    val size = file.size.takeIf { it > 0 }
-                    FileRow(
-                        file.name,
-                        when {
-                            failed -> p.error!!
-                            size == null -> "uploading…"
-                            else -> "${humanSize((size * p.progress).toLong())} of ${humanSize(size)}"
-                        },
-                        detailsColor = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    ) {
-                        if (failed) {
-                            Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-                        } else {
-                            val progress by animateFloatAsState(p.progress)
-                            CircularProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier.size(26.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f),
-                                gapSize = 0.dp,
-                            )
-                        }
-                    }
-                    Caption(p.caption)
-                }
-            }
-        }
-        if (failed) {
-            Meta("failed", MaterialTheme.colorScheme.error) {
-                MetaAction("retry") { model.retry(p) }
-                MetaAction("dismiss") { model.dismiss(p) }
-            }
-        } else {
-            Meta("sending…")
-        }
-    }
-}
-
-@Composable
-private fun MetaAction(label: String, onClick: () -> Unit) {
-    Text(
-        " · $label",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.clickable(onClick = onClick),
-    )
-}
-
-@Composable
-private fun TextViewer(text: String, onCopy: () -> Unit, onClose: () -> Unit) {
-    Dialog(onDismissRequest = onClose) {
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.padding(20.dp)) {
-                SelectionContainer(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Text(linkify(text), style = MaterialTheme.typography.bodyLarge)
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onCopy) { Text("Copy") }
-                    TextButton(onClick = onClose) { Text("Close") }
-                }
-            }
-        }
-    }
 }

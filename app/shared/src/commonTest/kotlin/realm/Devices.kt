@@ -1,6 +1,11 @@
 // Stand-ins for the device, for tests of what the app holds and shows.
 package realm
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import io.ktor.http.Url
 import kotlinx.coroutines.flow.emptyFlow
@@ -12,6 +17,35 @@ internal class MapPrefs(vararg entries: Pair<String, String>) : Prefs {
     override fun set(key: String, value: String?) {
         if (value == null) map.remove(key) else map[key] = value
     }
+}
+
+/** A player that plays nothing, but says it does. */
+internal class SilentPlayer : Player {
+    override var now by mutableStateOf<Playback?>(null)
+        private set
+
+    override fun play(track: Track, at: Long) {
+        now = Playback(track).apply { position = at }
+    }
+
+    override fun resume() {
+        now?.playing = true
+    }
+
+    override fun pause() {
+        now?.playing = false
+    }
+
+    override fun seek(ms: Long) {
+        now?.position = ms
+    }
+
+    override fun stop() {
+        now = null
+    }
+
+    @Composable
+    override fun Picture(modifier: Modifier) = Unit
 }
 
 /** A device with nothing to pick, record or show, whose browser consents to every login: [prefs] and [cache] are all it keeps. */
@@ -27,7 +61,17 @@ internal class TestPlatform(override val prefs: Prefs, override val cache: Prefs
     override fun clipboardFiles() = emptyList<LocalFile>()
     override fun copyText(text: String) {}
     override suspend fun save(url: String, auth: String?, name: String) = ""
-    override suspend fun open(url: String, auth: String?, name: String) {}
+    override suspend fun open(url: String, auth: String?, name: String, mime: String?, progress: (Float) -> Unit) {}
+    override suspend fun open(file: LocalFile) {}
+    override val player: Player = SilentPlayer()
+    override val preview: Player = SilentPlayer()
+    override val autoplays = true
+
+    override val insides by lazy { Insides(this) }
+    override suspend fun lookInside(source: Source, type: FileType, loudness: Boolean) = Inside()
+
+    @Composable
+    override fun FullScreen(wide: Boolean) = Unit
     override fun decodeImage(bytes: ByteArray, maxSize: Int): ImageBitmap? = null
     override fun cachedImage(key: String): ByteArray? = null
     override fun cacheImage(key: String, bytes: ByteArray) {}

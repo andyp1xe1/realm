@@ -146,6 +146,19 @@ class UpdatingTest {
     }
 
     @Test
+    fun anUpdateWaitingOnALoginThatNeverCameDoesntAskAgainOnTheNextStart() = runTest {
+        val prefs = MapPrefs("server" to "https://realm.jo.workers.dev", "token" to "t")
+        val cloud = Cloud(this).apply {
+            worker = true
+            build = "v1.1.0"
+        }
+        val home = home(prefs, cloud)
+        until(home) { home.updating.news != null }
+        home.updating.start()
+        assertFalse(home(prefs, cloud).updating.asked)
+    }
+
+    @Test
     fun anUpdateAskedForUpdatesTheAppThenTheServerOnceTheAppRestarts() = runTest {
         val prefs = MapPrefs().apply { saveOwn(Connection.ByCloudflare("https://realm.jo.workers.dev", login.copy(account = "a1"))) }
         val cloud = Cloud(this).apply {
@@ -186,5 +199,49 @@ class UpdatingTest {
         until(restarted) { !restarted.updating.asked }
         assertEquals(0, declined.installed)
         assertEquals("v1.1.0", cloud.build)
+    }
+
+    @Test
+    fun newsOfAnUpdateStaysAwayOnceItsPutOffUntilANewerReleaseIsOut() = runTest {
+        val prefs = MapPrefs().apply { saveOwn(Connection.ByCloudflare("https://realm.jo.workers.dev", login.copy(account = "a1"))) }
+        val cloud = Cloud(this).apply {
+            worker = true
+            build = "v1.1.0"
+        }
+        val home = Home(TestPlatform(prefs, updater = Installs("1.2.0", Semver(1, 3, 0))), this, cloud.engine)
+        until(home) { home.updating.news == UpdateNews.Out(Semver(1, 3, 0), Semver(1, 2, 0)) }
+        home.updating.putOff()
+        assertNull(home.updating.news)
+
+        cloud.build = "v1.2.0"
+        val sameRelease = Home(TestPlatform(prefs, updater = Installs("1.2.0", Semver(1, 3, 0))), this, cloud.engine)
+        until(sameRelease) { sameRelease.updating.due == Due(Semver(1, 3, 0), null, null) }
+        assertNull(sameRelease.updating.news)
+
+        prefs.set("app-look", null)
+        val newer = Home(TestPlatform(prefs, updater = Installs("1.2.0", Semver(1, 4, 0))), this, cloud.engine)
+        until(newer) { newer.updating.news == UpdateNews.Out(Semver(1, 4, 0), null) }
+    }
+
+    @Test
+    fun aServerThatCantBeReachedSaysSoAndCanBeAskedAgain() = runTest {
+        val prefs = MapPrefs("server" to "https://realm.jo.workers.dev", "token" to "t")
+        val cloud = Cloud(this)
+        val home = home(prefs, cloud)
+        until(home) { home.updating.view is UpdatesView.Failed }
+        cloud.worker = true
+        cloud.build = "v1.2.0"
+        home.updating.check()
+        until(home) { home.updating.view == UpdatesView.Current }
+    }
+
+    @Test
+    fun anInstalledUpdateIsNewsUntilTheAppRestarts() = runTest {
+        val cloud = Cloud(this)
+        val home = Home(TestPlatform(MapPrefs(), updater = Installs("1.2.0", Semver(1, 3, 0))), this, cloud.engine)
+        until(home) { home.updating.news != null }
+        home.updating.start()
+        until(home) { home.appUpdates.state is SelfUpdate.Ready }
+        assertEquals<UpdateNews?>(UpdateNews.Installed(Semver(1, 3, 0)), home.updating.news)
     }
 }

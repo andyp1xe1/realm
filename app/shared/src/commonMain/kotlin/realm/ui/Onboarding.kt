@@ -140,8 +140,7 @@ private fun ColumnScope.Checks(account: Account, o: State) {
     Text("Deploy realm", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(4.dp))
     Text(
-        "Deploying puts realm on your own Cloudflare account: a worker that runs it, an R2 bucket that keeps your " +
-            "files, and a D1 database that keeps your items. Cloudflare's free plan is enough.",
+        "On your own Cloudflare account. Files need R2, which asks for a payment method; the first 10 GB are free.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -267,7 +266,7 @@ private fun Rows(r: Requirements, o: State, refreshing: Boolean) {
         R2Check.Off -> Requirement(
             Status.Unmet,
             "R2 isn't turned on for this account",
-            "Turn it on in the dashboard, then check again.",
+            "Cloudflare asks for a payment method. The first 10 GB are free.",
             refreshing,
         ) {
             Dashboard("Open R2", R2NotEnabled.URL)
@@ -305,7 +304,7 @@ private fun Rows(r: Requirements, o: State, refreshing: Boolean) {
         is DatabaseCheck.AtFreeLimit -> Requirement(
             Status.Warning,
             "At the free plan's D1 limit",
-            "It has ${d.count}, the free plan's most, so deploying may fail. Delete one, or deploy on a paid plan.",
+            "${d.count} of $D1_FREE_LIMIT used. Delete one, or use a paid plan.",
             refreshing,
         ) { Dashboard("Open D1", DatabaseCheck.AtFreeLimit.URL) }
     }

@@ -9,6 +9,9 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   worker:
     runs-on: ubuntu-latest
     defaults:
@@ -31,7 +34,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [worker]
+    needs: [tests, worker]
     runs-on: ubuntu-latest
     permissions:
       contents: write

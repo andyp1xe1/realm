@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,12 +76,14 @@ fun TopBar(
             SearchField(model)
         } else {
             BarTitle(title, Modifier.weight(1f))
-            BarItem(model != null && model.loaded && !model.isEmpty) { ShareButton(onClick = { model?.sharing = true }) }
+            BarItem(model != null && model.loaded && !model.isEmpty) {
+                IconButton(onClick = { model?.sharing = true }) { Icon(Icons.Outlined.Share, "Share") }
+            }
             BarItem(model != null) { IconButton(onClick = { model?.searching = true }) { Icon(Icons.Outlined.Search, "Search") } }
             BarItem(model == null || mark != SettingsMark.None) {
                 SettingsButton(mark, onSettings)
             }
-            TabsButton(tabs, onTabs)
+            BarItem(tabs > 0) { TabsButton(tabs, onTabs) }
         }
     }
 }

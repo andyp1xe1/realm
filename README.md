@@ -10,7 +10,7 @@ The server is a Cloudflare Worker in `worker/`. It keeps files in R2 and items i
 
 ## Deploy the worker
 
-Run the app and log in with Cloudflare. The app lists what the account still needs, then deploys the worker from its newest GitHub release, never a release candidate. Settings offers updates to the app and the worker, which are released apart, and manages the worker's addresses.
+Run the app and log in with Cloudflare. The app lists what the account still needs, such as R2, which Cloudflare turns on only with a payment method (the first 10 GB are free each month). It then deploys the worker from its newest GitHub release, never a release candidate. Settings offers updates to the app and the worker, which are released apart, and manages the worker's addresses.
 
 To deploy by hand:
 
@@ -60,7 +60,7 @@ A link at `https://…/s/<token>` opens one realm. It can expire, run out of use
 | `read` | Listing, searching, and downloading      |
 | `full` | Everything except managing links         |
 
-A `read` link can share a selection of items instead of the whole realm. Fetched with curl, a link returns markdown instructions for what it allows. In a browser, it shows an upload page or a searchable list. The owner API is the same under `/api/realms/<id>/` with `Authorization: Bearer $REALM_TOKEN`.
+A `read` link can share a selection of items instead of the whole realm. Fetched with curl, a link returns markdown instructions for what it allows. In a browser, it shows what it shares as a feed like the app's, or a place to send things. The owner API is the same under `/api/realms/<id>/` with `Authorization: Bearer $REALM_TOKEN`.
 
 ## Limits
 

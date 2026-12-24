@@ -3,18 +3,24 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "node --no-warnings scripts/libs.ts",
+    "libs": "node --no-warnings scripts/libs.ts --sizes",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "build": "node --no-warnings scripts/build.ts",
-    "serve": "node --no-warnings test/serve.ts",
-    "test": "node --no-warnings --test test/*.test.ts",
-    "record-protocol": "node --no-warnings scripts/record-protocol.ts"
+    "serve": "node --no-warnings scripts/libs.ts && node --no-warnings test/serve.ts",
+    "test": "node --no-warnings scripts/libs.ts && node --no-warnings --test test/*.test.ts",
+    "record-protocol": "node --no-warnings scripts/libs.ts && node --no-warnings scripts/record-protocol.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261030.1",
+    "esbuild": "0.28.2",
+    "media-chrome": "4.19.5",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.90.0",
+    "photoswipe": "5.4.4",
     "typescript": "^7.0.2",
+    "wavesurfer.js": "8.1.2",
     "wrangler": "^4.156.0"
   }
 }

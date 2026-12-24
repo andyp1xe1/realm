@@ -27,6 +27,7 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.navigationevent.compose)
             implementation(libs.material.icons.extended)
+            implementation(libs.zoomable)
         }
         matching { it.name.endsWith("Test") }.configureEach { languageSettings.optIn("kotlinx.coroutines.ExperimentalCoroutinesApi") }
         commonTest.dependencies {

@@ -12,6 +12,29 @@ import androidx.compose.runtime.setValue
 class Updating internal constructor(private val home: Home, prefs: Prefs) {
     private val kept = Remembered(prefs, "updating", UpdateAsked.serializer())
     private var underway by mutableStateOf(kept.get())
+    private val keptPutOff = Remembered(prefs, "update-later", UpdatePutOff.serializer())
+    private var putOff by mutableStateOf<UpdateNews?>(keptPutOff.get()?.let { UpdateNews.Out(it.app, it.server) })
+
+    /** An update to tell about: out, or installed and not run yet; null while one is under way, or once it's put off. */
+    val news: UpdateNews?
+        get() {
+            val work = home.appUpdates.state
+            val d = due
+            val now = when {
+                work is SelfUpdate.Ready -> UpdateNews.Installed(work.tag)
+                work is SelfUpdate.Work || asked || home.cloudflare.login != null -> null
+                d.app != null || d.server != null -> UpdateNews.Out(d.app, d.server)
+                else -> null
+            }
+            return now?.takeUnless { it.coveredBy(putOff) }
+        }
+
+    /** Says no more of [news] until a newer release is out; settings still offers it. */
+    fun putOff() {
+        val n = news ?: return
+        putOff = n
+        if (n is UpdateNews.Out) keptPutOff.set(UpdatePutOff(n.app, n.server))
+    }
 
     /** Whether an update was asked for and isn't done. */
     val asked: Boolean get() = underway != null
@@ -49,7 +72,7 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
                 work != null -> UpdatesView.App(work)
                 limited != null -> UpdatesView.Limited(limited.message.orEmpty())
                 check is Check.Failed -> UpdatesView.Failed(check.message)
-                signedIn != null && home.serverStatus == null -> UpdatesView.Loading
+                signedIn != null && home.serverStatus == null -> unread(signedIn)?.let(UpdatesView::Failed) ?: UpdatesView.Loading
                 d.app != null || d.server != null -> UpdatesView.Out(home.appUpdates.version, d.app, runs(signedIn), d.server)
                 d.held != null -> UpdatesView.Held(d.held)
                 signedIn == null && home.appUpdates.state == SelfUpdate.NotYet -> UpdatesView.NotYet
@@ -57,9 +80,24 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
             }
         }
 
+    /** Why nothing is known of the server, when asking it failed. */
+    private fun unread(p: Phase.SignedIn): String? = p.facts.problem.takeIf { p.facts.state == Loaded.Unknown }
+
+    /** Looks for newer releases of the app and the server, unless that was done in the last day. */
+    fun look() {
+        if (home.releases.fresh) return
+        home.appUpdates.refresh()
+        (home.phase as? Phase.SignedIn)?.let { home.serverSettings.lookAt(it, known = null, force = false) }
+    }
+
     /** Looks for newer releases of the app and the server's worker now. */
     fun check() {
-        if (home.phase is Phase.SignedIn) home.serverSettings.checkForUpdates() else home.appUpdates.check()
+        val p = home.phase as? Phase.SignedIn
+        when {
+            p == null -> home.appUpdates.check()
+            unread(p) != null -> home.serverSettings.lookAt(p, known = null, force = true)
+            else -> home.serverSettings.checkForUpdates()
+        }
     }
 
     /** Updates whatever [due] says, in order, going on after the app restarts. */
@@ -72,7 +110,15 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
         val u = underway ?: return
         val d = due
         when {
-            d.server != null && home.session?.login?.account == null -> home.cloudflare.manage(then = ::next)
+            d.server != null && home.session?.login?.account == null -> {
+                keep(null)
+                home.cloudflare.manage(
+                    then = {
+                        keep(u)
+                        next()
+                    },
+                )
+            }
 
             d.app != null && d.app != u.app -> {
                 keep(UpdateAsked(d.app))
@@ -101,6 +147,22 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
  * why the server can't be, when it's behind but this app can't update it.
  */
 data class Due(val app: Semver?, val server: Semver?, val held: String?)
+
+/** What's worth telling about updates without being asked. */
+sealed interface UpdateNews {
+    /** Releases the [app] and the [server] can go to, each when there's one. */
+    data class Out(val app: Semver?, val server: Semver?) : UpdateNews
+
+    /** [app] is in place; a restart runs it. */
+    data class Installed(val app: Semver) : UpdateNews
+}
+
+private fun UpdateNews.coveredBy(earlier: UpdateNews?): Boolean = when (this) {
+    is UpdateNews.Installed -> this == earlier
+    is UpdateNews.Out -> earlier is UpdateNews.Out && app.upTo(earlier.app) && server.upTo(earlier.server)
+}
+
+private fun Semver?.upTo(other: Semver?) = this == null || (other != null && this <= other)
 
 /** What settings shows about updates. */
 sealed interface UpdatesView {
