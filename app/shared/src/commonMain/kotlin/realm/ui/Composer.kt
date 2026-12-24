@@ -41,13 +41,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -82,14 +83,12 @@ import realm.LocalFile
 import realm.Model
 import realm.humanSize
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeSource
 
 /** [Kept] is small because it was asked to be, however long the text. */
 private enum class Mode { Compact, Kept, Auto, Manual }
 
-/** For how long after sending the microphone, which takes the send button's place, ignores taps meant for that. */
-private val AFTER_SENDING = 600.milliseconds
+/** For how long after sending the send button stays, spent, before the microphone takes its place, so a second tap starts no recording. */
+private const val AFTER_SENDING = 600L
 
 /** The composer's height with only the field in it, which the feed keeps free below it from the first frame. */
 val ComposerHeight = 4.dp + 4.dp + ControlHeight + 4.dp + 8.dp
@@ -136,13 +135,19 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
 
     LaunchedEffect(editing) { if (editing == null) collapse() }
 
-    var sent by remember { mutableStateOf<TimeSource.Monotonic.ValueTimeMark?>(null) }
+    var sent by remember { mutableIntStateOf(0) }
+    var spent by remember { mutableStateOf(false) }
+    LaunchedEffect(sent) {
+        delay(AFTER_SENDING)
+        spent = false
+    }
 
     fun send() {
         if (editing == null && value.text.isBlank() && staged.isEmpty()) return
         model.send(value.text)
         if (editing != null) return
-        sent = TimeSource.Monotonic.markNow()
+        sent++
+        spent = true
         collapse()
     }
 
@@ -157,7 +162,6 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
     }
 
     fun record() {
-        if (sent?.let { it.elapsedNow() < AFTER_SENDING } == true) return
         collapse()
         model.voice.start()
     }
@@ -195,11 +199,11 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
 
     @Composable
     fun SendOrMic() {
-        if (!canSend) {
+        if (!canSend && !spent) {
             Tool(Icons.Outlined.Mic, "Record voice", ::record)
         } else {
             Box(Modifier.size(ToolWidth, ControlHeight), contentAlignment = Alignment.Center) {
-                FilledIconButton(onClick = ::send, modifier = Modifier.size(38.dp)) {
+                FilledIconButton(onClick = ::send, modifier = Modifier.size(38.dp), enabled = canSend) {
                     Icon(Icons.AutoMirrored.Filled.Send, "Send", Modifier.size(18.dp))
                 }
             }
@@ -208,7 +212,8 @@ fun Composer(model: Model, modifier: Modifier = Modifier, onCompactHeight: (Dp) 
 
     val grow by animateFloatAsState(if (expanded) 1f else 0f, tween(260, easing = FastOutSlowInEasing))
     var compactPx by remember { mutableIntStateOf(0) }
-    SideEffect { onOpen(grow) }
+    val opening by rememberUpdatedState(onOpen)
+    LaunchedEffect(Unit) { snapshotFlow { grow }.collect { opening(it) } }
     val editorShown = expanded || grow > 0f
 
     Column(

@@ -55,12 +55,6 @@ internal fun AddSheet(home: Home, onClose: () -> Unit) {
         }
 
         Text(if (own) "New realm" else "Add a shared realm", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            if (own) "Name it, or paste a share link someone sent you to keep it here." else "Paste a share link someone sent you.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             text,
@@ -83,7 +77,7 @@ internal fun AddSheet(home: Home, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextButton(onClick = onClose) { Text("Cancel") }
             Button(onClick = ::go, enabled = text.isNotBlank() && !busy && (own || isLink), shape = MaterialTheme.shapes.small) {
-                Text(if (isLink) (if (busy) "Connecting…" else "Connect") else "Create")
+                Text("Add")
             }
         }
     }

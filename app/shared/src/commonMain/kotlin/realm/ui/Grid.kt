@@ -289,7 +289,7 @@ private fun Tile(home: Home, space: Space, page: Dp, current: Boolean, dimmed: B
         if (deleting) {
             Confirm(
                 "Delete “${space.name}”?",
-                "Everything in it goes, and every link to it stops working. This can't be undone.",
+                "Everything in it is deleted for good.",
                 "Delete",
                 onDismiss = { deleting = false },
                 onConfirm = { home.deleteRealm(space.realm) },
@@ -299,7 +299,7 @@ private fun Tile(home: Home, space: Space, page: Dp, current: Boolean, dimmed: B
     if (space is Space.Shared && removing) {
         Confirm(
             "Remove “${space.name}”?",
-            "It leaves your tabs. The link itself keeps working, so you can add it again.",
+            "You can add it again with its link.",
             "Remove",
             onDismiss = { removing = false },
             onConfirm = { home.disconnect(space) },

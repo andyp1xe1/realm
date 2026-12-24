@@ -266,7 +266,7 @@ private fun Rows(r: Requirements, o: State, refreshing: Boolean) {
         R2Check.Off -> Requirement(
             Status.Unmet,
             "R2 isn't turned on for this account",
-            "Turn it on in the dashboard, where Cloudflare asks for a payment method, then check again. The first 10 GB are free each month.",
+            "Cloudflare asks for a payment method. The first 10 GB are free.",
             refreshing,
         ) {
             Dashboard("Open R2", R2NotEnabled.URL)
@@ -304,7 +304,7 @@ private fun Rows(r: Requirements, o: State, refreshing: Boolean) {
         is DatabaseCheck.AtFreeLimit -> Requirement(
             Status.Warning,
             "At the free plan's D1 limit",
-            "It has ${d.count}, the free plan's most, so deploying may fail. Delete one, or deploy on a paid plan.",
+            "${d.count} of $D1_FREE_LIMIT used. Delete one, or use a paid plan.",
             refreshing,
         ) { Dashboard("Open D1", DatabaseCheck.AtFreeLimit.URL) }
     }

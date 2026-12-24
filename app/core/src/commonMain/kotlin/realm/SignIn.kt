@@ -177,9 +177,17 @@ suspend fun connectLink(link: String, source: String, engine: HttpClientEngine? 
     return Connected(url, api, info)
 }
 
+private const val LINK_GONE = "That link doesn't work anymore."
+private const val LINK_USED_UP = "That link is used up."
+
+/** What [explain] says of a share link that was stopped, has expired or ran out of uses. */
+val LinkEnded = setOf(LINK_GONE, LINK_USED_UP)
+
 /** An error in words that say what to do. */
 fun explain(e: Exception): String = when (e.message) {
     "not found" -> "That isn't there anymore."
+    "link not found or expired" -> LINK_GONE
+    "link used up" -> LINK_USED_UP
     "bad token" -> "That token doesn't work for this server."
     else -> e.message ?: "Can't reach the server"
 }

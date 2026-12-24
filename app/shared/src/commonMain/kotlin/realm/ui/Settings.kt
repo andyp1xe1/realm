@@ -136,8 +136,7 @@ private fun CloudflareAccount(home: Home) = Column {
     }
     Spacer(Modifier.height(4.dp))
     Text(
-        (if (o.account != null) "realm isn't on this account yet. " else "No account chosen yet. ") +
-            "Signing out ends this Cloudflare login; links you've added stay.",
+        if (o.account != null) "realm isn't on this account yet." else "No account chosen yet.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

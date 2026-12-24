@@ -319,6 +319,7 @@ private val CloudflareOrange = Color(0xFFF38020)
 @Composable
 fun CloudflareLogin(home: Home, modifier: Modifier = Modifier) = Box(modifier, contentAlignment = Alignment.CenterEnd) {
     val busy = home.cloudflare.login == Login.LoggingIn
+    NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = busy) { home.cloudflare.dismiss() }
     CloudflareButton(home.cloudflare::logIn, busy = busy)
     if (busy) {
         IconButton(home.cloudflare::dismiss, Modifier.padding(end = 4.dp)) {
@@ -360,12 +361,6 @@ fun TokenSheetPreview(home: Home) = TokenSheet(home) {}
 private fun TokenSheet(home: Home, onDone: () -> Unit) {
     Column {
         Text("Connect with a token", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Your server's address and its owner token.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(Modifier.height(16.dp))
         SignInForm(home, onDone = onDone)
     }

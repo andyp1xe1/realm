@@ -62,6 +62,7 @@ import kotlinx.coroutines.launch
 import realm.Access
 import realm.Item
 import realm.Link
+import realm.LinkEnded
 import realm.Model
 import realm.Space
 
@@ -223,9 +224,6 @@ private fun Tile(icon: ImageVector) {
     ) { Icon(icon, null, Modifier.size(20.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
 }
 
-/** What the server answers for a link that was stopped, expired or ran out of uses. */
-private val GoneErrors = setOf("link not found or expired", "link used up")
-
 /** Sends on the link [by] someone else gave; only its owner can make, change or stop one. */
 @Composable
 private fun PassOn(model: Model, by: Space.Shared?, title: String?, onClose: () -> Unit) = Column {
@@ -235,7 +233,7 @@ private fun PassOn(model: Model, by: Space.Shared?, title: String?, onClose: () 
     val link = Link("", info?.scope.orEmpty(), expires = info?.expires, maxUses = info?.usesLeft, url = url)
     val now = rememberNow(listOf(link))
     SheetHeader(subject, onClose)
-    if (!link.works(now) || by?.error in GoneErrors) {
+    if (!link.works(now) || by?.error in LinkEnded) {
         Text("This link has stopped working.", color = MaterialTheme.colorScheme.error)
         return@Column
     }
