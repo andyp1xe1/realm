@@ -60,7 +60,10 @@ interface Player {
     /** Stops and lets go of the track. */
     fun stop()
 
-    /** The film's picture, filling [modifier]'s size. */
+    /**
+     * The film's picture, filling [modifier]'s size, with nothing drawn until there is one. Show it as soon as a film
+     * plays: some devices decode nothing, not even [Playback.ratio], until they have somewhere to draw.
+     */
     @Composable
     fun Picture(modifier: Modifier)
 }

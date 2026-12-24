@@ -67,6 +67,15 @@ class ViewerTest {
     }
 
     @Test
+    fun aFilmsPictureIsShownWhereItPlaysInTheFeedAndTheViewer() {
+        repeat(40) { if (platform.preview.now?.ratio == null) frames(20) }
+        assertNotNull(assertNotNull(platform.preview.now, "nothing plays in the feed").ratio, "no picture in the feed")
+        model.attachments.activate(Attachment.Posted(model.items[1]))
+        frames()
+        assertNotNull(assertNotNull(platform.player.now).ratio, "no picture in the viewer")
+    }
+
+    @Test
     fun aFilmPlaysOverTheFeedAnswersTheKeyboardAndStopsWithEscape() {
         frames()
         model.attachments.activate(Attachment.Posted(model.items[1]))

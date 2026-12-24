@@ -2,6 +2,7 @@
 package realm
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,7 +20,7 @@ internal class MapPrefs(vararg entries: Pair<String, String>) : Prefs {
     }
 }
 
-/** A player that plays nothing, but says it does. */
+/** A player that plays nothing, but says it does. As on Android, a film's shape comes only once its picture is shown. */
 internal class SilentPlayer : Player {
     override var now by mutableStateOf<Playback?>(null)
         private set
@@ -45,7 +46,10 @@ internal class SilentPlayer : Player {
     }
 
     @Composable
-    override fun Picture(modifier: Modifier) = Unit
+    override fun Picture(modifier: Modifier) {
+        val playback = now
+        LaunchedEffect(playback) { playback?.ratio = 9f / 16 }
+    }
 }
 
 /** A device with nothing to pick, record or show, whose browser consents to every login: [prefs] and [cache] are all it keeps. */
