@@ -83,7 +83,7 @@ fun TopBar(
             BarItem(model == null || mark != SettingsMark.None) {
                 SettingsButton(mark, onSettings)
             }
-            TabsButton(tabs, onTabs)
+            BarItem(tabs > 0) { TabsButton(tabs, onTabs) }
         }
     }
 }

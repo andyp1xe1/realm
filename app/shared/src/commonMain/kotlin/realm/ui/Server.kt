@@ -60,6 +60,7 @@ fun ServerSection(home: Home, modifier: Modifier = Modifier) {
     val signedIn = home.phase as? Phase.SignedIn ?: return
     LaunchedEffect(signedIn.server) { settings.refresh() }
     val managed = signedIn.session?.login?.account != null
+    if (signedIn.facts.problem != null && signedIn.facts.state == Loaded.Unknown) return
     Column(modifier) {
         SectionLabel(if (managed) "Addresses" else "Address")
         Loading(signedIn.facts.state, skeleton = { AddressesSkeleton(managed) }) { facts -> Column { Details(facts, home) } }

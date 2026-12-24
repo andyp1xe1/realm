@@ -224,6 +224,18 @@ class UpdatingTest {
     }
 
     @Test
+    fun aServerThatCantBeReachedSaysSoAndCanBeAskedAgain() = runTest {
+        val prefs = MapPrefs("server" to "https://realm.jo.workers.dev", "token" to "t")
+        val cloud = Cloud(this)
+        val home = home(prefs, cloud)
+        until(home) { home.updating.view is UpdatesView.Failed }
+        cloud.worker = true
+        cloud.build = "v1.2.0"
+        home.updating.check()
+        until(home) { home.updating.view == UpdatesView.Current }
+    }
+
+    @Test
     fun anInstalledUpdateIsNewsUntilTheAppRestarts() = runTest {
         val cloud = Cloud(this)
         val home = Home(TestPlatform(MapPrefs(), updater = Installs("1.2.0", Semver(1, 3, 0))), this, cloud.engine)

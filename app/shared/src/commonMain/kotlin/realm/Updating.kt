@@ -72,13 +72,16 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
                 work != null -> UpdatesView.App(work)
                 limited != null -> UpdatesView.Limited(limited.message.orEmpty())
                 check is Check.Failed -> UpdatesView.Failed(check.message)
-                signedIn != null && home.serverStatus == null -> UpdatesView.Loading
+                signedIn != null && home.serverStatus == null -> unread(signedIn)?.let(UpdatesView::Failed) ?: UpdatesView.Loading
                 d.app != null || d.server != null -> UpdatesView.Out(home.appUpdates.version, d.app, runs(signedIn), d.server)
                 d.held != null -> UpdatesView.Held(d.held)
                 signedIn == null && home.appUpdates.state == SelfUpdate.NotYet -> UpdatesView.NotYet
                 else -> UpdatesView.Current
             }
         }
+
+    /** Why nothing is known of the server, when asking it failed. */
+    private fun unread(p: Phase.SignedIn): String? = p.facts.problem.takeIf { p.facts.state == Loaded.Unknown }
 
     /** Looks for newer releases of the app and the server, unless that was done in the last day. */
     fun look() {
@@ -89,7 +92,12 @@ class Updating internal constructor(private val home: Home, prefs: Prefs) {
 
     /** Looks for newer releases of the app and the server's worker now. */
     fun check() {
-        if (home.phase is Phase.SignedIn) home.serverSettings.checkForUpdates() else home.appUpdates.check()
+        val p = home.phase as? Phase.SignedIn
+        when {
+            p == null -> home.appUpdates.check()
+            unread(p) != null -> home.serverSettings.lookAt(p, known = null, force = true)
+            else -> home.serverSettings.checkForUpdates()
+        }
     }
 
     /** Updates whatever [due] says, in order, going on after the app restarts. */

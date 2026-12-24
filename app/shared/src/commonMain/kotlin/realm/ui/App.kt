@@ -30,12 +30,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -67,6 +70,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -100,7 +104,7 @@ fun App(platform: Platform, modifier: Modifier = Modifier, quitting: Boolean = f
         Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
                 Screens(home)
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)) {
+                SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(top = TopBarHeight)) {
                     Snackbar(
                         it,
                         shape = MaterialTheme.shapes.small,
@@ -249,6 +253,7 @@ fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             var editorOpen by remember { mutableFloatStateOf(0f) }
             val faded = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - editorOpen }
+                .then(if (editorOpen > 0f) Modifier.clearAndSetSemantics {} else Modifier)
             val problem = model.unreachable
             if (problem == null) {
                 Feed(model, faded, bottomPadding = if (model.canWrite) composerHeight else 8.dp, onShare = { model.sharing = true })
@@ -306,7 +311,7 @@ fun Setup(home: Home, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(8.dp))
         Text("Your dump, everywhere.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(32.dp))
-        CloudflareButton(onClick = home.cloudflare::logIn, busy = home.cloudflare.login == Login.LoggingIn)
+        CloudflareLogin(home)
         Spacer(Modifier.height(12.dp))
         TokenButton(onClick = { withToken = true })
         Spacer(Modifier.height(4.dp))
@@ -318,9 +323,20 @@ fun Setup(home: Home, modifier: Modifier = Modifier) {
 
 private val CloudflareOrange = Color(0xFFF38020)
 
-/** Logs in with Cloudflare. [busy] while the browser is out; tapping again starts over. */
+/** Logs in with Cloudflare, with a way out while the browser has it; tapping again starts over. */
 @Composable
-fun CloudflareButton(onClick: () -> Unit, modifier: Modifier = Modifier, busy: Boolean = false) {
+fun CloudflareLogin(home: Home, modifier: Modifier = Modifier) = Box(modifier, contentAlignment = Alignment.CenterEnd) {
+    val busy = home.cloudflare.login == Login.LoggingIn
+    CloudflareButton(home.cloudflare::logIn, busy = busy)
+    if (busy) {
+        IconButton(home.cloudflare::dismiss, Modifier.padding(end = 4.dp)) {
+            Icon(Icons.Outlined.Close, "Cancel login", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun CloudflareButton(onClick: () -> Unit, busy: Boolean, modifier: Modifier = Modifier) {
     Button(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(FormHeight),

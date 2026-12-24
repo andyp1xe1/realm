@@ -118,13 +118,8 @@ private fun Settings(home: Home, modifier: Modifier = Modifier) = Column(modifie
 
         else -> {
             SectionLabel("Your server")
-            Text(
-                "Sign in to your own server to make realms. Links you've added stay either way.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            CloudflareButton(onClick = home.cloudflare::logIn, busy = home.cloudflare.login == Login.LoggingIn)
+            Spacer(Modifier.height(4.dp))
+            CloudflareLogin(home)
             Spacer(Modifier.height(20.dp))
             SignInForm(home, onDone = { home.settings = false })
         }

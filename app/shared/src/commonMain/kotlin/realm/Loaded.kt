@@ -34,12 +34,17 @@ class Fetched<T : Any>(
     var refreshing by mutableStateOf(false)
         private set
 
+    /** Why the last fetch failed, in words for the user; null while one is under way or once one succeeds. */
+    var problem by mutableStateOf<String?>(null)
+        private set
+
     private var job: Job? = null
 
     /** Fetches with [fetch] instead of any fetch under way; when it fails, what was known stays and [failed] says why. */
     fun refresh(fetch: suspend () -> T) {
         job?.cancel()
         refreshing = true
+        problem = null
         job = scope.launch {
             val next = try {
                 fetch()
@@ -48,6 +53,7 @@ class Fetched<T : Any>(
             } catch (e: Exception) {
                 logFailure(doing, e)
                 refreshing = false
+                problem = explain(e)
                 failed(explain(e))
                 return@launch
             }
@@ -77,6 +83,7 @@ class Fetched<T : Any>(
 
     private fun publish(value: T) {
         refreshing = false
+        problem = null
         if (state.value == value) return
         state = Loaded.Known(value)
         cache?.set(value)

@@ -418,7 +418,7 @@ private fun AddTile(label: String, onClick: () -> Unit) {
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth().aspectRatio(TILE_RATIO),
         ) {
-            Centered { Icon(Icons.Outlined.Add, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Centered { Icon(Icons.Outlined.Add, label, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Text(
             label,
