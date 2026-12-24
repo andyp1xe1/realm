@@ -1,10 +1,10 @@
 // The links a realm or item is shared by now, each with copying it and stopping it.
 package realm.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,7 +13,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -32,9 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import realm.Access
@@ -46,7 +48,7 @@ import realm.value
 
 /** The links to the realm called [title] and what's in it, or only those that share [item]. */
 @Composable
-internal fun LinkList(model: Model, title: String?, item: Item?) {
+internal fun LinkList(model: Model, title: String?, item: Item?, onOpen: (Link) -> Unit) {
     val shares = model.shares
     val state = shares.links.state
     val now = rememberNow(state.value.orEmpty())
@@ -57,19 +59,33 @@ internal fun LinkList(model: Model, title: String?, item: Item?) {
     Loading(state, skeleton = {}) { all ->
         val shown = all.filter { item == null || it.items?.contains(item.id) == true }.sortedByDescending { it.works(now) }
         Column(Modifier.padding(top = if (shown.isEmpty()) 0.dp else 16.dp)) {
-            shown.forEach { l -> key(l.token) { LinkRow(l, model, title, item, now) } }
+            shown.forEach { l -> key(l.token) { LinkRow(l, model, title, item, now) { onOpen(l) } } }
         }
     }
 }
 
+private val RowBleed = 8.dp
+
+/** Fills the width and [by] more on each side, so that a highlight has room around what stays aligned. */
+private fun Modifier.bleed(by: Dp) = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val placed = measurable.measure(constraints.copy(minWidth = width + 2 * by.roundToPx(), maxWidth = width + 2 * by.roundToPx()))
+    layout(width, placed.height) { placed.place(-by.roundToPx(), 0) }
+}
+
 @Composable
-private fun LinkRow(l: Link, model: Model, title: String?, item: Item?, now: Long) = Column {
+private fun LinkRow(l: Link, model: Model, title: String?, item: Item?, now: Long, onOpen: () -> Unit) = Column {
     val works = l.works(now)
     val subject = l.subject(title, model.shares::item)
     var menu by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
     val copied = rememberCopied()
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.bleed(RowBleed).clip(MaterialTheme.shapes.small)
+            .clickable(works, onClick = onOpen)
+            .padding(horizontal = RowBleed, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val access = Access.of(l.scope)
         val whole = l.items == item?.let { listOf(it.id) }
         SubjectRow(
@@ -94,17 +110,6 @@ private fun LinkRow(l: Link, model: Model, title: String?, item: Item?, now: Lon
                 shape = MaterialTheme.shapes.small,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
-                if (works) {
-                    DropdownMenuItem(
-                        text = { Text("Copy for an AI agent") },
-                        leadingIcon = { Icon(Icons.Outlined.SmartToy, null) },
-                        onClick = {
-                            model.platform.copyText(subject.prompt(l.url))
-                            copied.show()
-                            menu = false
-                        },
-                    )
-                }
                 DropdownMenuItem(
                     text = { Text(if (works) "Stop sharing" else "Remove", color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Outlined.LinkOff, null, tint = MaterialTheme.colorScheme.error) },
