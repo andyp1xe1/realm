@@ -18,8 +18,11 @@ internal data class Control(val label: String, val use: Use, val nth: Int, val s
     val short = label.replace("\n", " ").let { if (it.length > 40) it.take(40) + "…" else it }
 }
 
-/** The screen at a moment: how many [layers] of dialogs and menus, and [lines], everything said, with its state. */
-internal class Look(val layers: Int, val lines: List<String>) {
+/**
+ * The screen at a moment: how many [layers] of dialogs and menus, and [lines], everything said, with its state; those
+ * [passing] go by themselves after a while.
+ */
+internal class Look(val layers: Int, val lines: List<String>, val passing: Set<String>) {
     /** The same for screens that differ only in numbers. */
     val key: Any = layers to lines.map { it.replace(Regex("""\d+"""), "#") }.toSet()
 }
@@ -31,15 +34,18 @@ internal class Change(val now: Look, private val events: List<Event>) {
 
     private fun added(idle: Change) = now.lines - idle.now.lines.toSet()
 
+    private fun gone(idle: Change) = idle.now.lines - now.lines.toSet() - idle.now.passing
+
     /** Whether the screen or this device shows a difference from [idle], not only the network. */
-    fun shows(idle: Change) = now.layers != idle.now.layers || now.lines.toSet() != idle.now.lines.toSet() || told(idle).isNotEmpty()
+    fun shows(idle: Change) =
+        now.layers != idle.now.layers || added(idle).isNotEmpty() || gone(idle).isNotEmpty() || told(idle).isNotEmpty()
 
     private fun told(idle: Change) = events.filter { it.kind == Event.Kind.Device } - idle.events.toSet()
 
     /** What came of it that doesn't when nothing is done, in words; empty when nothing did. */
     fun beyond(idle: Change): String {
         val added = added(idle)
-        val gone = idle.now.lines - now.lines.toSet()
+        val gone = gone(idle)
         val usual = idle.events.map { it.what }.toMutableList()
         val did = events.filter { !usual.remove(it.what) }
         return listOfNotNull(
@@ -76,12 +82,14 @@ private fun Stage.top(merged: Boolean = true): List<SemanticsNode> = nodes(merge
     }
 }
 
-internal fun Stage.look() = Look(
-    layers,
-    nodes().map {
-        "${it.words} ${it.lazyState}".trim().replace(clock, "a time")
-    }.filter { it.isNotEmpty() },
-)
+internal fun Stage.look(): Look {
+    val said = nodes().map { it to "${it.words} ${it.lazyState}".trim().replace(clock, "a time") }.filter { it.second.isNotEmpty() }
+    return Look(layers, said.map { it.second }, said.filter { it.first.announced }.mapTo(HashSet()) { it.second })
+}
+
+/** In a part of the screen that's read out as it comes, as messages are. */
+private val SemanticsNode.announced: Boolean
+    get() = generateSequence(this) { it.parent }.any { it.config.getOrNull(SemanticsProperties.LiveRegion) != null }
 
 private val clock = Regex("""\d{1,2}:\d{2}[\s\u202F]?[AP]M""")
 

@@ -43,7 +43,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -104,14 +103,7 @@ fun App(platform: Platform, modifier: Modifier = Modifier, quitting: Boolean = f
         Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
                 Screens(home)
-                SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(top = TopBarHeight)) {
-                    Snackbar(
-                        it,
-                        shape = MaterialTheme.shapes.small,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(top = TopBarHeight)) { Toast(it.visuals.message) }
             }
         }
 
@@ -258,7 +250,7 @@ fun Main(model: Model, title: String, modifier: Modifier = Modifier) {
             if (problem == null) {
                 Feed(model, faded, bottomPadding = if (model.canWrite) composerHeight else 8.dp, onShare = { model.sharing = true })
             } else {
-                Unreachable(problem, model::refresh, Modifier.align(Alignment.Center))
+                Box(faded, contentAlignment = Alignment.Center) { Unreachable(problem, model::refresh) }
             }
             if (model.canWrite) {
                 Composer(model, Modifier.align(Alignment.BottomCenter), onCompactHeight = { composerHeight = it }, onOpen = {
